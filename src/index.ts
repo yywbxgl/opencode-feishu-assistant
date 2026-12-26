@@ -54,7 +54,7 @@ export {
   StyleChangeSchema,
   StyleReviewService,
 } from "./modules/style-review/service.js";
-export { buildTriagePermissions } from "./opencode/agents.js";
+export { buildAssistantPermissions, FEISHU_ASSISTANT_AGENT } from "./opencode/agents.js";
 export { parseModelRef } from "./opencode/launcher.js";
 export { BackgroundSessionMonitor } from "./opencode/session-monitor.js";
 

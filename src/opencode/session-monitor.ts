@@ -22,9 +22,11 @@ export interface MonitoredSessionEvent {
   readonly data?: Record<string, unknown>;
 }
 
+export type BackgroundTaskType = "triage" | "digest" | "style";
+
 interface TrackedSession {
   sessionId: string;
-  agent: string;
+  taskType: string;
   label: string;
   title: string;
   startedAt: number;
@@ -32,22 +34,22 @@ interface TrackedSession {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const AGENT_LABELS: Record<string, string> = {
-  "feishu-triage": "收件箱回复草拟",
-  "feishu-digest": "每日晚报生成",
-  "feishu-style": "回复风格自进化",
+const TASK_LABELS: Record<string, string> = {
+  triage: "收件箱回复草拟",
+  digest: "每日晚报生成",
+  style: "回复风格自进化",
 };
 
 const DEFAULT_WATCHDOG_MS = 15 * 60 * 1000;
 
-const AGENT_WATCHDOG_MS: Record<string, number> = {
-  "feishu-triage": 15 * 60 * 1000,
-  "feishu-digest": 15 * 60 * 1000,
-  "feishu-style": 15 * 60 * 1000,
+const TASK_WATCHDOG_MS: Record<string, number> = {
+  triage: 15 * 60 * 1000,
+  digest: 15 * 60 * 1000,
+  style: 15 * 60 * 1000,
 };
 
-function formatAgentLabel(agent: string): string {
-  return AGENT_LABELS[agent] ?? `后台助理任务 (${agent})`;
+function formatTaskLabel(taskType: string): string {
+  return TASK_LABELS[taskType] ?? `飞书助理任务 (${taskType})`;
 }
 
 function formatErrorObject(raw: unknown): string {
@@ -61,8 +63,8 @@ function formatErrorObject(raw: unknown): string {
 }
 
 /**
- * Tracks background OpenCode sessions spawned by this plugin (`feishu-triage`,
- * `feishu-digest`, `feishu-style`) and pushes immediate Feishu bot alerts when
+ * Tracks background OpenCode sessions spawned by the unified `feishu-assistant` agent
+ * (`triage`, `digest`, `style`) and pushes immediate Feishu bot alerts when
  * a session fails, stalls on permissions, retries repeatedly, gets unexpectedly
  * interrupted, or exceeds its execution watchdog timeout.
  */
@@ -86,18 +88,18 @@ export class BackgroundSessionMonitor {
     return this.tracked.size;
   }
 
-  trackSession(params: { sessionId: string; agent: string; title: string }): void {
+  trackSession(params: { sessionId: string; taskType: string; title: string }): void {
     this.clearSession(params.sessionId);
 
-    const label = formatAgentLabel(params.agent);
+    const label = formatTaskLabel(params.taskType);
     const timeoutMs =
-      this.watchdogOverrides[params.agent] ??
-      AGENT_WATCHDOG_MS[params.agent] ??
+      this.watchdogOverrides[params.taskType] ??
+      TASK_WATCHDOG_MS[params.taskType] ??
       DEFAULT_WATCHDOG_MS;
 
     const entry: TrackedSession = {
       sessionId: params.sessionId,
-      agent: params.agent,
+      taskType: params.taskType,
       label,
       title: params.title,
       startedAt: Date.now(),
@@ -111,7 +113,7 @@ export class BackgroundSessionMonitor {
         if (!this.tracked.has(params.sessionId)) return;
         this.logger.warn("Background session exceeded watchdog timeout", {
           sessionId: params.sessionId,
-          agent: params.agent,
+          taskType: params.taskType,
           title: params.title,
           timeoutMs,
         });
@@ -130,14 +132,14 @@ export class BackgroundSessionMonitor {
   }
 
   async reportLaunchFailure(params: {
-    agent: string;
+    taskType: string;
     title: string;
     error: unknown;
   }): Promise<void> {
-    const label = formatAgentLabel(params.agent);
+    const label = formatTaskLabel(params.taskType);
     const errMsg = params.error instanceof Error ? params.error.message : String(params.error);
     this.logger.error("Failed to launch background OpenCode session", {
-      agent: params.agent,
+      taskType: params.taskType,
       title: params.title,
       error: errMsg,
     });
@@ -167,7 +169,7 @@ export class BackgroundSessionMonitor {
       const errText = formatErrorObject(data.error);
       this.logger.error("Background OpenCode session execution failed", {
         sessionId,
-        agent: entry.agent,
+        taskType: entry.taskType,
         title: entry.title,
         error: errText,
       });
@@ -186,7 +188,7 @@ export class BackgroundSessionMonitor {
       if (reason === "user") return;
       this.logger.warn("Background OpenCode session interrupted unexpectedly", {
         sessionId,
-        agent: entry.agent,
+        taskType: entry.taskType,
         title: entry.title,
         reason,
       });
@@ -206,7 +208,7 @@ export class BackgroundSessionMonitor {
         const errText = formatErrorObject(data.error);
         this.logger.warn("Background OpenCode session retrying after model error", {
           sessionId,
-          agent: entry.agent,
+          taskType: entry.taskType,
           attempt,
           error: errText,
         });
@@ -228,7 +230,7 @@ export class BackgroundSessionMonitor {
         : "";
       this.logger.warn("Background OpenCode session paused waiting for permission", {
         sessionId,
-        agent: entry.agent,
+        taskType: entry.taskType,
         action,
         resources,
       });

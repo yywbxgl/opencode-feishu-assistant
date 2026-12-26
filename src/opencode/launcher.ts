@@ -39,7 +39,7 @@ export function createOpenCodeSessionLauncher(
         });
         monitor?.trackSession({
           sessionId: created.id,
-          agent: params.agent,
+          taskType: params.taskType ?? params.agent,
           title: params.title,
         });
         const promptText = params.promptBuilder(created.id);
@@ -50,7 +50,7 @@ export function createOpenCodeSessionLauncher(
         return { sessionId: created.id };
       } catch (err) {
         await monitor?.reportLaunchFailure({
-          agent: params.agent,
+          taskType: params.taskType ?? params.agent,
           title: params.title,
           error: err,
         });

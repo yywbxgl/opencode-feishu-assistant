@@ -444,7 +444,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "update_config",
       description:
-        "Update `~/.config/opencode-feishu-assistant/config.json` (module toggles, feed tag rules, daily digest Wiki/Recap URLs, styleProfile, knowledgeSources, or triagePermissions) and reload scheduled jobs.",
+        "Update `~/.config/opencode-feishu-assistant/config.json` (module toggles, feed tag rules, daily digest Wiki/Recap URLs, styleProfile, knowledgeSources, or security.permissions) and reload scheduled jobs.",
       input: z.object({
         modules: z
           .object({

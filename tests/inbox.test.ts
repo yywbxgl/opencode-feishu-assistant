@@ -159,7 +159,8 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(cycle.atAllPushed).toBe(1);
     expect(cycle.sessionId).toBe("ses_triage_1");
     expect(createAndPrompt).toHaveBeenCalledTimes(1);
-    expect(createAndPrompt.mock.calls[0]?.[0].agent).toBe("feishu-triage");
+    expect(createAndPrompt.mock.calls[0]?.[0].agent).toBe("feishu-assistant");
+    expect(createAndPrompt.mock.calls[0]?.[0].taskType).toBe("triage");
   });
 
   it("handles Card 2.0 approval send (with inline edit) and reject via CardActionRouter", async () => {

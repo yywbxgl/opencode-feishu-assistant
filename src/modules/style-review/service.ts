@@ -465,7 +465,8 @@ export class StyleReviewService {
     const { sessionId } = await launcher.createAndPrompt({
       title: "[风格自进化复盘]",
       directory: config.runtime.sessionDirectory,
-      agent: "feishu-style",
+      agent: "feishu-assistant",
+      taskType: "style",
       model: config.runtime.model,
       promptBuilder: () => prompt,
     });

@@ -167,9 +167,9 @@ export const StyleProfileSchema = z.object({
   signOff: z.string().default(""),
 });
 
-export const TriagePermissionsSchema = z.object({
+export const AssistantPermissionsSchema = z.object({
   /**
-   * Permission mode for background triage sessions:
+   * Permission mode for the unified `feishu-assistant` agent:
    * - "open" (default): keeps research tools (shell/git/gerrit/jira/read/etc.) unrestricted so code review & lookups work smoothly.
    * - "readonly": denies file mutations (edit) while still allowing read/shell/lookups.
    * - "custom": applies denyActions / allowedExternalDirectories / denyShellPatterns explicitly.
@@ -181,7 +181,7 @@ export const TriagePermissionsSchema = z.object({
 });
 
 export const SecurityConfigSchema = z.object({
-  triagePermissions: TriagePermissionsSchema.default(() => TriagePermissionsSchema.parse({})),
+  permissions: AssistantPermissionsSchema.default(() => AssistantPermissionsSchema.parse({})),
   promptInjectionGuard: z.boolean().default(true),
 });
 
@@ -226,7 +226,7 @@ export const AssistantConfigSchema = z.object({
 export type AssistantConfig = z.infer<typeof AssistantConfigSchema>;
 export type StyleProfile = z.infer<typeof StyleProfileSchema>;
 export type KnowledgeSources = z.infer<typeof KnowledgeSourcesSchema>;
-export type TriagePermissionsConfig = z.infer<typeof TriagePermissionsSchema>;
+export type AssistantPermissionsConfig = z.infer<typeof AssistantPermissionsSchema>;
 
 export function createDefaultConfig(): AssistantConfig {
   return AssistantConfigSchema.parse({});

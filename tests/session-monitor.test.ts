@@ -41,11 +41,11 @@ describe("BackgroundSessionMonitor", () => {
   }
 
   it("alerts owner on launch failure, model execution failure, retry, permission stall, and non-user interrupt", async () => {
-    const { alerts, monitor } = makeHarness({ "feishu-triage": 0 });
+    const { alerts, monitor } = makeHarness({ triage: 0 });
 
     // 1. Launch failure
     await monitor.reportLaunchFailure({
-      agent: "feishu-triage",
+      taskType: "triage",
       title: "[飞书分诊] Alice: 接口报错",
       error: new Error("provider not configured"),
     });
@@ -53,7 +53,7 @@ describe("BackgroundSessionMonitor", () => {
     // 2. Execution failure on tracked triage session (and ignore unrelated coding sessions)
     monitor.trackSession({
       sessionId: "ses_triage_1",
-      agent: "feishu-triage",
+      taskType: "triage",
       title: "[飞书分诊] Bob: 帮忙看下构建",
     });
     await monitor.handleEvent({
@@ -88,7 +88,7 @@ describe("BackgroundSessionMonitor", () => {
     // 3. Unexpected interruption alerts; user-initiated interruption stays silent
     monitor.trackSession({
       sessionId: "ses_digest_1",
-      agent: "feishu-digest",
+      taskType: "digest",
       title: "[每日晚报] 2026-12-27",
     });
     await monitor.handleEvent({
@@ -98,7 +98,7 @@ describe("BackgroundSessionMonitor", () => {
 
     monitor.trackSession({
       sessionId: "ses_digest_2",
-      agent: "feishu-digest",
+      taskType: "digest",
       title: "[每日晚报] 2026-12-27",
     });
     await monitor.handleEvent({
@@ -120,11 +120,11 @@ describe("BackgroundSessionMonitor", () => {
   });
 
   it("alerts once when a background session exceeds watchdog timeout and clears timer on success", async () => {
-    const { alerts, monitor } = makeHarness({ "feishu-triage": 35 });
+    const { alerts, monitor } = makeHarness({ triage: 35 });
 
     monitor.trackSession({
       sessionId: "ses_ok",
-      agent: "feishu-triage",
+      taskType: "triage",
       title: "[飞书分诊] Fast",
     });
     await monitor.handleEvent({
@@ -134,7 +134,7 @@ describe("BackgroundSessionMonitor", () => {
 
     monitor.trackSession({
       sessionId: "ses_stuck",
-      agent: "feishu-triage",
+      taskType: "triage",
       title: "[飞书分诊] Slow",
     });
     await new Promise((r) => setTimeout(r, 70));

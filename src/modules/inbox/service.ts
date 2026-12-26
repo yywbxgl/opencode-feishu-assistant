@@ -39,6 +39,7 @@ export interface SessionLauncher {
     title: string;
     directory?: string;
     agent: string;
+    taskType?: "triage" | "digest" | "style";
     model?: string;
     promptBuilder: (sessionId: string) => string;
   }): Promise<{ sessionId: string }>;
@@ -457,7 +458,7 @@ export class InboxService {
   /**
    * Unified 0-token poll cycle invoked by AssistantScheduler:
    * - Pushes @all announcements directly with 0 LLM tokens
-   * - Spawns an independent top-level OpenCode session (`feishu-triage`) only for direct P2P / @me messages
+   * - Spawns an independent top-level OpenCode session (`feishu-assistant`) only for direct P2P / @me messages
    */
   async runPollCycle(launcher: SessionLauncher): Promise<{
     summary: string;
@@ -485,7 +486,8 @@ export class InboxService {
     const { sessionId } = await launcher.createAndPrompt({
       title,
       directory: config.runtime.sessionDirectory,
-      agent: "feishu-triage",
+      agent: "feishu-assistant",
+      taskType: "triage",
       model: config.runtime.model,
       promptBuilder: (sid) =>
         buildTriagePrompt({

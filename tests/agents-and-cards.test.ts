@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAssistantPermissions,
   buildAtAllNoticeCard,
   buildPendingApprovalCard,
   buildPersonalRecapCard,
@@ -7,7 +8,6 @@ import {
   buildResolvedDraftCard,
   buildResolvedStyleProposalCard,
   buildStyleProposalCard,
-  buildTriagePermissions,
   parseModelRef,
   validateFeishuCard20,
 } from "../src/index.js";
@@ -54,7 +54,7 @@ const SAMPLE_PROPOSAL = {
 
 describe("Agents permissions, model parser & Card 2.0 strict validation", () => {
   it("builds open permissions by default and tightens cleanly when configured", () => {
-    const open = buildTriagePermissions({
+    const open = buildAssistantPermissions({
       mode: "open",
       denyActions: [],
       allowedExternalDirectories: [],
@@ -62,7 +62,7 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
     });
     expect(open).toEqual([{ action: "*", resource: "*", effect: "allow" }]);
 
-    const readonly = buildTriagePermissions({
+    const readonly = buildAssistantPermissions({
       mode: "readonly",
       denyActions: ["webfetch"],
       allowedExternalDirectories: ["/home/user/repos/*"],

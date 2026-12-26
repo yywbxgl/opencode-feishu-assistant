@@ -472,7 +472,8 @@ export class DailyDigestService {
     const { sessionId } = await launcher.createAndPrompt({
       title: `[每日晚报] ${window.dateLabel}`,
       directory: config.runtime.sessionDirectory,
-      agent: "feishu-digest",
+      agent: "feishu-assistant",
+      taskType: "digest",
       model: config.runtime.model,
       promptBuilder: () =>
         buildDailyDigestPrompt({
