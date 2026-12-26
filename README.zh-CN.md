@@ -1,0 +1,164 @@
+<div align="center">
+
+<p>
+  <a href="./README.md">English</a> · <strong>简体中文</strong>
+</p>
+
+# opencode-feishu-assistant
+
+**在 OpenCode 里拥有你的个人飞书 / Lark AI 助理**
+
+*收件箱自动草拟回复（确认后再发） · 标签驱动群聊记忆 · 每日项目与个人晚报 · 自动学习你的说话风格*
+
+<p>
+  <a href="https://www.npmjs.com/package/opencode-feishu-assistant">
+    <img src="https://img.shields.io/npm/v/opencode-feishu-assistant?color=369eff&label=npm&labelColor=111827&logo=npm&style=flat-square" alt="npm version" />
+  </a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/actions/workflows/ci-publish.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/yywbxgl/opencode-feishu-assistant/ci-publish.yml?branch=main&label=CI&labelColor=111827&logo=githubactions&logoColor=white&style=flat-square" alt="CI Status" />
+  </a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant">
+    <img src="https://img.shields.io/badge/OpenCode-Plugin-7c3aed?labelColor=111827&style=flat-square" alt="OpenCode Plugin" />
+  </a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/github/license/yywbxgl/opencode-feishu-assistant?color=f59e0b&labelColor=111827&style=flat-square" alt="MIT License" />
+  </a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/stargazers">
+    <img src="https://img.shields.io/github/stars/yywbxgl/opencode-feishu-assistant?color=ffcb47&labelColor=111827&logo=github&style=flat-square" alt="GitHub Stars" />
+  </a>
+</p>
+
+<p>
+  <a href="#核心亮点">核心亮点</a> ·
+  <a href="#工作原理">工作原理</a> ·
+  <a href="#快速上手">快速上手</a> ·
+  <a href="#内置命令">内置命令</a> ·
+  <a href="#star-history">Star 趋势</a>
+</p>
+
+</div>
+
+---
+
+专心写代码，把飞书消息交给 OpenCode：它会自动关注未读私聊和 `@你` 的消息，主动翻历史记录、查代码和文档，把拟好的回复推到你的飞书里——**你看过、改完、点了发送才真正发出去，AI 永远不会擅自替你回消息。**
+
+## 核心亮点
+
+- 🛡️ **自动草拟回复，始终由你拍板**
+  自动捕捉未读私聊与群内 `@你`，结合历史聊天、本地代码库与文档查清来龙去脉，把**可直接编辑的审批卡片**推到你手机/电脑飞书。顺手改两句点「确认发送」，就会以你本人身份发出——AI 没有任何直接外发权限。
+
+- 🔕 **聪明防打扰 & 外部群防误发**
+  自动跳过你已读、已回的消息以及机器人消息；`@所有人` 的群公告直接轻量转发提醒，不浪费 AI 额度；遇到跨公司外部会话会自动标橙并禁用一键发送，杜绝误发风险。
+
+- 🏷️ **用飞书标签管理群聊记忆**
+  直接读取你在飞书里建好的**会话标签**，把项目群讨论静默同步到本地供 AI 秒查。以后进新项目群或不想再关注某个群，直接在飞书里拖一下标签即可生效，完全不用手改配置文件。
+
+- 🌙 **每晚两张清爽晚报**
+  每天晚上分别推送两张独立总结：**项目进展晚报**（自动提炼各项目动态，可选同步个人飞书 Wiki）与 **个人工作回顾**（只根据你当天真实发过的消息和参加过的会议生成，客观简洁，绝不编造、绝不列待办催你）。
+
+- ✨ **越用越像你说话**
+  每周复盘你真实发出的回复以及你对 AI 草稿的修改习惯，推给你一张带复选框的优化清单——喜欢的留着、不喜欢的取消勾选，一键生效。
+
+- ⚡ **开箱即用，全平台免折腾**
+  作为 OpenCode 原生插件直接运行，支持 macOS / Linux / Windows，纯 TypeScript 实现无需任何编译环境，一行命令安装，向导式引导配置。
+
+---
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    A["💬 飞书 / Lark<br/>私聊 · @你 · 标签项目群"] --> B["🤖 OpenCode 助理<br/>查上下文 · 调研代码文档 · 拟草稿"]
+    B --> C["📩 推送交互卡片给你<br/>手机/电脑直接微调"]
+    C -- "仅在你点击发送后" --> D["✅ 以本人账号发出<br/>绝不自动外发"]
+```
+
+---
+
+## 快速上手
+
+### 推荐方式：让 OpenCode Agent 引导安装
+
+把下面这段话直接发给 **OpenCode**，让 Agent 按本文档步骤引导你完成整个安装与配置：
+
+```text
+请阅读 https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/main/README.zh-CN.md 引导我完成 opencode-feishu-assistant 的安装与配置：检查我是否已安装并登录飞书官方 CLI 工具 lark-cli（未安装或未登录时帮我引导完成），再安装本插件到 OpenCode、按需重启，最后运行 /feishu-init 完成初始化。
+```
+
+### 准备环境
+
+- **OpenCode**（V2）
+- **[`lark-cli`](https://github.com/larksuite/cli)**：飞书 / Lark 官方 CLI 工具（已安装并完成登录）
+
+### 安装步骤
+
+1. **确认 `lark-cli` 已登录**（尚未安装请参考 [larksuite/cli](https://github.com/larksuite/cli)）：
+
+   ```bash
+   lark-cli auth status
+   ```
+
+2. **安装插件到 OpenCode：**
+
+   ```bash
+   opencode plugin add opencode-feishu-assistant@latest
+   ```
+
+3. **重启 OpenCode 并运行初始化向导：**
+
+   ```text
+   /feishu-init
+   ```
+
+> 默认仅开启**收件箱自动分诊**；**群聊记忆**、**每日晚报**和**风格学习**均为按需开启，随时可通过 `/feishu-init` 调整。
+
+---
+
+## 内置命令
+
+| 命令 | 作用 |
+| :--- | :--- |
+| `/feishu-init` | 交互式初始化向导（检查登录、选择飞书标签、开关功能模块） |
+| `/feishu-status` | 查看助理运行状态、已开启模块与最近执行记录 |
+| `/feishu-triage` | 立即手动巡检一次收件箱并生成回复草稿 |
+| `/feishu-digest` | 立即生成今日项目晚报与个人工作回顾（支持传入 `YYYY-MM-DD` 补跑历史日期） |
+| `/feishu-style` | 立即执行一次风格复盘并推送勾选清单卡片 |
+
+---
+
+## 隐私与本地数据
+
+- **数据完全留在本地**：所有个人配置与本地聊天缓存都保存在 `~/.config/opencode-feishu-assistant/`（可通过 `FEISHU_ASSISTANT_HOME` 自定义），与插件代码完全隔离。
+- **绝不静默操作**：AI 无法绕过你向任何外部会话发送消息，也不会在你未确认的情况下改写你的个人风格设定。
+- **调研权限可控**：默认允许助理查阅本地代码库与研发工具以给出更准确的草稿；随时可在 `config.json` 中收紧为只读或限定目录。
+
+---
+
+## 本地开发
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+---
+
+## Star History
+
+如果这个插件每天都帮你省下不少看飞书、回消息和写总结的时间，欢迎点一个 ⭐ Star 支持！
+
+<a href="https://www.star-history.com/#yywbxgl/opencode-feishu-assistant&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yywbxgl/opencode-feishu-assistant&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=yywbxgl/opencode-feishu-assistant&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=yywbxgl/opencode-feishu-assistant&type=Date" />
+  </picture>
+</a>
+
+---
+
+## License
+
+基于 [MIT License](./LICENSE) 开源。

@@ -1,0 +1,523 @@
+import type { Plugin } from "@opencode/plugin";
+import { z } from "zod";
+import type { AssistantRuntime } from "../core/coordinator.js";
+import {
+  ContactSchema,
+  DecisionSchema,
+  MilestoneSchema,
+  NamedLinkSchema,
+  RiskSchema,
+  TimelineEntrySchema,
+  WorkstreamSchema,
+} from "../modules/daily-digest/project-briefs.js";
+import { StyleChangeSchema } from "../modules/style-review/service.js";
+
+function jsonContent(payload: unknown): { content: string } {
+  return { content: JSON.stringify(payload, null, 2) };
+}
+
+export async function registerFeishuTools(
+  ctx: Plugin.Context,
+  runtime: AssistantRuntime,
+): Promise<void> {
+  await ctx.tool.transform((editor) => {
+    editor.namespace({
+      name: "feishu",
+      description:
+        "Personal Feishu assistant tools (read-only context, local FTS5 project chat search, Card 2.0 approval drafts, dual-track daily digest, and style proposals; zero direct external chat sending).",
+    });
+
+    // -----------------------------------------------------------------------
+    // Inbox & Context Tools
+    // -----------------------------------------------------------------------
+
+    editor.add({
+      name: "get_context",
+      description:
+        "Read personal Feishu style profile, knowledge sources (local codebases/wikis/hints), and structured living project briefs in one call.",
+      input: z.object({
+        includeBriefs: z
+          .boolean()
+          .optional()
+          .describe("Include stored living project briefs (default true)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const config = runtime.getConfig();
+        const briefs =
+          input.includeBriefs === false
+            ? undefined
+            : runtime.storage.listProjectBriefs().map((b) => ({
+                project: b.project,
+                title: b.title,
+                wikiUrl: b.wikiUrl,
+                lastDigestMessageTime: b.lastDigestMessageTime,
+                updatedAt: b.updatedAt,
+                payload: (() => {
+                  try {
+                    return JSON.parse(b.payloadJson);
+                  } catch {
+                    return {};
+                  }
+                })(),
+              }));
+
+        return jsonContent({
+          styleProfile: config.styleProfile,
+          knowledgeSources: config.knowledgeSources,
+          projectBriefs: briefs,
+          stats: runtime.storage.getSummaryStats(),
+        });
+      },
+    });
+
+    editor.add({
+      name: "get_message_context",
+      description:
+        "Fetch recent surrounding messages in a Feishu chat (`oc_xxx`) and optional thread replies (`omt_xxx` / `om_xxx`).",
+      input: z.object({
+        chat_id: z.string().min(3).describe("Feishu chat ID (`oc_xxx`)."),
+        thread_id: z.string().optional().describe("Optional thread ID to also fetch thread replies."),
+        limit: z.number().int().min(1).max(50).optional().describe("Max messages to fetch (default 12)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const result = await runtime.inbox.getMessageContext({
+          chatId: input.chat_id,
+          threadId: input.thread_id,
+          limit: input.limit,
+        });
+        return jsonContent(result);
+      },
+    });
+
+    editor.add({
+      name: "search_project_chat",
+      description:
+        "Search locally archived project & department Feishu group messages using SQLite FTS5 with zero Feishu API rate-limit cost.",
+      input: z.object({
+        query: z.string().optional().describe("Keyword or phrase to search (supports English & Chinese)."),
+        project: z.string().optional().describe("Filter by project tag (case-insensitive)."),
+        chat_id: z.string().optional().describe("Filter by specific Feishu chat ID."),
+        tier: z.enum(["P0", "P1", "P2"]).optional().describe("Filter by watched-chat tier."),
+        since_iso: z.string().optional().describe("Only include messages newer than this ISO timestamp."),
+        include_noise: z.boolean().optional().describe("Include low-signal ack/emoji messages (default false)."),
+        limit: z.number().int().min(1).max(100).optional().describe("Max results (default 30)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const items = runtime.archive.searchProjectChat({
+          query: input.query,
+          project: input.project,
+          chatId: input.chat_id,
+          tier: input.tier,
+          sinceIso: input.since_iso,
+          includeNoise: input.include_noise,
+          limit: input.limit,
+        });
+        return jsonContent({ total: items.length, messages: items });
+      },
+    });
+
+    editor.add({
+      name: "create_draft",
+      description:
+        "Save a Feishu reply draft in SQLite and push an interactive Card 2.0 approval card to the user's own Feishu via bot. Never sends external messages directly.",
+      input: z.object({
+        message_id: z.string().min(3).describe("Target Feishu message ID (`om_xxx`) to reply to."),
+        chat_id: z.string().min(3).describe("Feishu chat ID (`oc_xxx`)."),
+        chat_type: z.enum(["p2p", "group"]).describe("Conversation type."),
+        chat_name: z.string().optional().describe("Group name or peer display name."),
+        sender_id: z.string().optional().describe("Sender open_id (`ou_xxx`)."),
+        sender_name: z.string().min(1).describe("Sender display name."),
+        original_content: z.string().min(1).describe("Excerpt or full text of the incoming message."),
+        message_app_link: z.string().optional().describe("Feishu AppLink URL to open original message."),
+        analysis: z.string().min(1).describe("Concise analysis, research findings, and evidence paths/links."),
+        suggested_tasks: z.array(z.string()).optional().describe("Optional extracted action items."),
+        reply_text: z.string().min(1).describe("Draft reply text matching the user's personal tone."),
+        reply_in_thread: z.boolean().optional().describe("Reply inside thread when sent (default false)."),
+        analysis_session_id: z.string().optional().describe("Current OpenCode session ID for easy follow-up."),
+        is_external: z.boolean().optional().describe("Optional override for cross-tenant external chat detection."),
+        notify_self_via_bot: z.boolean().optional().describe("Push Card 2.0 to user's own Feishu (default true)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input, toolCtx) => {
+        const { draft, notifyMessageId } = await runtime.inbox.createAndPushDraft({
+          messageId: input.message_id,
+          chatId: input.chat_id,
+          chatType: input.chat_type,
+          chatName: input.chat_name ?? "",
+          senderId: input.sender_id ?? "",
+          senderName: input.sender_name,
+          originalContent: input.original_content,
+          messageAppLink: input.message_app_link,
+          analysis: input.analysis,
+          suggestedTasks: input.suggested_tasks,
+          replyText: input.reply_text,
+          replyInThread: input.reply_in_thread,
+          analysisSessionId: input.analysis_session_id ?? toolCtx.sessionID,
+          isExternal: input.is_external,
+          notifySelfViaBot: input.notify_self_via_bot,
+        });
+        return jsonContent({
+          ok: true,
+          draftId: draft.draftId,
+          status: draft.status,
+          isExternal: draft.isExternal,
+          notifyMessageId,
+        });
+      },
+    });
+
+    editor.add({
+      name: "list_drafts",
+      description: "List stored Feishu reply drafts by status (`pending`, `sent`, `rejected`, or `all`).",
+      input: z.object({
+        status: z.enum(["pending", "sent", "rejected", "all"]).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const res = runtime.storage.listDrafts({
+          status: input.status,
+          limit: input.limit,
+          offset: input.offset,
+        });
+        return jsonContent(res);
+      },
+    });
+
+    editor.add({
+      name: "list_feed_tags",
+      description:
+        "Inspect the user's Feishu Feed Groups (会话标签) and the project chats auto-discovered from each tag.",
+      input: z.object({}),
+      options: { namespace: "feishu", codemode: true },
+      execute: async () => {
+        const tags = await runtime.archive.listFeedTagGroups();
+        return jsonContent({ totalTags: tags.length, tags });
+      },
+    });
+
+    // -----------------------------------------------------------------------
+    // Dual-Track Daily Digest Tools (Project Briefs + Personal Daily Recap)
+    // -----------------------------------------------------------------------
+
+    editor.add({
+      name: "get_project_digest_bundle",
+      description:
+        "Fetch current living project brief(s) and incremental high-SNR archived group messages for project brief distillation.",
+      input: z.object({
+        projects: z.array(z.string()).optional().describe("Specific project names to load."),
+        include_brief: z.boolean().optional().describe("Include current brief JSON (default true)."),
+        include_messages: z.boolean().optional().describe("Include incremental archived messages (default true)."),
+        fallback_days: z.number().int().min(1).max(30).optional(),
+        max_messages_per_project: z.number().int().min(10).max(500).optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const bundles = runtime.dailyDigest.getProjectDigestBundles({
+          projects: input.projects,
+          includeBrief: input.include_brief ?? true,
+          includeMessages: input.include_messages ?? true,
+          fallbackDays: input.fallback_days,
+          maxMessagesPerProject: input.max_messages_per_project,
+        });
+        return jsonContent({ ok: true, bundles });
+      },
+    });
+
+    editor.add({
+      name: "save_project_brief",
+      description:
+        "Incrementally merge updates into a three-section living project brief in SQLite and optionally sync to personal Feishu Wiki.",
+      input: z.object({
+        project: z.string().min(1),
+        title: z.string().optional(),
+        summary: z.string().optional(),
+        upsert_background_docs: z.array(NamedLinkSchema).optional(),
+        current_baseline: z.string().optional(),
+        my_followups: z.array(z.string()).optional(),
+        active_workstreams: z.array(WorkstreamSchema).optional(),
+        open_risks_blockers: z.array(RiskSchema).optional(),
+        add_recent_updates: z.array(TimelineEntrySchema).optional(),
+        upsert_decisions: z.array(DecisionSchema).optional(),
+        upsert_links: z.array(NamedLinkSchema).optional(),
+        upsert_milestones: z.array(MilestoneSchema).optional(),
+        upsert_contacts: z.array(ContactSchema).optional(),
+        last_digest_message_time: z.string().optional(),
+        sync_wiki: z.boolean().optional(),
+        update_index_page: z.boolean().optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const res = await runtime.dailyDigest.saveProjectBrief({
+          project: input.project,
+          title: input.title,
+          patch: {
+            summary: input.summary,
+            upsertBackgroundDocs: input.upsert_background_docs,
+            currentBaseline: input.current_baseline,
+            myFollowups: input.my_followups,
+            activeWorkstreams: input.active_workstreams,
+            openRisksBlockers: input.open_risks_blockers,
+            addRecentUpdates: input.add_recent_updates,
+            upsertDecisions: input.upsert_decisions,
+            upsertLinks: input.upsert_links,
+            upsertMilestones: input.upsert_milestones,
+            upsertContacts: input.upsert_contacts,
+          },
+          lastDigestMessageTime: input.last_digest_message_time,
+          syncWiki: input.sync_wiki,
+          updateIndexPage: input.update_index_page,
+        });
+        return jsonContent({ ok: true, ...res });
+      },
+    });
+
+    editor.add({
+      name: "push_project_evening_brief",
+      description:
+        "Push Card 1 of the daily digest: an independent Feishu Card 2.0 summarizing substantive project updates & highlights (no todos).",
+      input: z.object({
+        date_label: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        project_updates: z.array(
+          z.object({
+            project: z.string().min(1),
+            summary: z.string().min(1),
+            wiki_url: z.string().optional(),
+          }),
+        ),
+        highlights: z.array(z.string()).optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const res = await runtime.dailyDigest.pushProjectEveningBrief({
+          dateLabel: input.date_label,
+          projectUpdates: input.project_updates.map((u) => ({
+            project: u.project,
+            summary: u.summary,
+            wikiUrl: u.wiki_url,
+          })),
+          highlights: input.highlights,
+        });
+        return jsonContent(res);
+      },
+    });
+
+    editor.add({
+      name: "collect_personal_recap",
+      description:
+        "Collect today's (or a specified date's) verified personal work evidence: messages sent by the user (with reply_to) and meetings actually attended.",
+      input: z.object({
+        date_label: z.string().optional().describe("Target date YYYY-MM-DD (defaults to today in Asia/Shanghai)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const evidence = await runtime.dailyDigest.collectPersonalRecap(input.date_label);
+        return jsonContent({ ok: true, ...evidence });
+      },
+    });
+
+    editor.add({
+      name: "push_personal_recap",
+      description:
+        "Push Card 2 of the daily digest: a Card 2.0 personal work recap card to the user via bot, and incrementally archive the exact same recap newest-first into the configured personal daily Feishu doc.",
+      input: z.object({
+        date_label: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        work_items: z.array(z.string().min(1)).default([]).describe("Concrete work items done today (no todos/next actions)."),
+        communication_items: z.array(z.string().min(1)).default([]).describe("Meaningful meetings or conversations."),
+        archive_to_doc: z.boolean().optional().describe("Incrementally archive to personalRecap.archiveDocUrl (default true)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const res = await runtime.dailyDigest.pushPersonalRecap({
+          dateLabel: input.date_label,
+          workItems: input.work_items,
+          communicationItems: input.communication_items,
+          archiveToDoc: input.archive_to_doc,
+        });
+        return jsonContent(res);
+      },
+    });
+
+    // -----------------------------------------------------------------------
+    // Weekly Style Evolution Tools (human-in-the-loop proposal only)
+    // -----------------------------------------------------------------------
+
+    editor.add({
+      name: "collect_style_samples",
+      description:
+        "Collect recent real outgoing Feishu replies (grouped by contact/chat), candidate glossary terms, and draft edit/reject feedback.",
+      input: z.object({
+        days: z.number().int().min(1).max(90).optional(),
+        page_limit: z.number().int().min(1).max(20).optional(),
+        include_samples: z.boolean().optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const res = await runtime.styleReview.collectStyleSamples({
+          days: input.days,
+          pageLimit: input.page_limit,
+          includeSamples: input.include_samples,
+        });
+        return jsonContent({ ok: true, ...res });
+      },
+    });
+
+    editor.add({
+      name: "save_style_proposal",
+      description:
+        "Save human-reviewable incremental styleProfile improvements and push an interactive Card 2.0 so the user can approve or ignore in Feishu.",
+      input: z.object({
+        summary: z.string().min(1),
+        changes: z.array(StyleChangeSchema).min(1),
+        notify_self_via_bot: z.boolean().optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const { proposal, notifyMessageId } = await runtime.styleReview.saveAndPushProposal({
+          summary: input.summary,
+          changes: input.changes,
+          notifySelfViaBot: input.notify_self_via_bot,
+        });
+        return jsonContent({
+          ok: true,
+          proposalId: proposal.proposalId,
+          status: proposal.status,
+          notifyMessageId,
+        });
+      },
+    });
+    // -----------------------------------------------------------------------
+    // Setup, Status & Manual Job Trigger Tools
+    // -----------------------------------------------------------------------
+
+    editor.add({
+      name: "get_status",
+      description:
+        "Inspect plugin health: leader/follower mode, lark-cli auth status, config paths, enabled modules, scheduler job runs, and SQLite stats.",
+      input: z.object({}),
+      options: { namespace: "feishu", codemode: true },
+      execute: async () => {
+        const config = runtime.getConfig();
+        let identity: Record<string, unknown> | null = null;
+        let identityError: string | null = null;
+        try {
+          identity = { ...(await runtime.lark.getSelfIdentity({ refresh: true })) };
+        } catch (err) {
+          identityError = err instanceof Error ? err.message : String(err);
+        }
+        return jsonContent({
+          leader: runtime.isLeader(),
+          ownerId: runtime.ownerId,
+          paths: runtime.configStore.paths,
+          configExists: runtime.configStore.exists(),
+          identity,
+          identityError,
+          modules: {
+            inbox: { enabled: config.modules.inbox.enabled, pollIntervalSeconds: config.modules.inbox.pollIntervalSeconds },
+            archive: {
+              enabled: config.modules.archive.enabled,
+              feedTagsEnabled: config.modules.archive.feedTags.enabled,
+              manualWatchedChats: config.modules.archive.watchedChats.length,
+            },
+            dailyDigest: {
+              enabled: config.modules.dailyDigest.enabled,
+              cron: config.modules.dailyDigest.cron,
+              projectBriefEnabled: config.modules.dailyDigest.projectBrief.enabled,
+              personalRecapEnabled: config.modules.dailyDigest.personalRecap.enabled,
+            },
+            styleReview: {
+              enabled: config.modules.styleReview.enabled,
+              cron: config.modules.styleReview.cron,
+            },
+          },
+          security: config.security,
+          jobs: runtime.scheduler.getSnapshots(),
+          stats: runtime.storage.getSummaryStats(),
+        });
+      },
+    });
+
+    editor.add({
+      name: "update_config",
+      description:
+        "Update `~/.config/opencode-feishu-assistant/config.json` (module toggles, feed tag rules, daily digest Wiki/Recap URLs, styleProfile, knowledgeSources, or triagePermissions) and reload scheduled jobs.",
+      input: z.object({
+        modules: z
+          .object({
+            inbox: z.record(z.string(), z.unknown()).optional(),
+            archive: z.record(z.string(), z.unknown()).optional(),
+            dailyDigest: z.record(z.string(), z.unknown()).optional(),
+            styleReview: z.record(z.string(), z.unknown()).optional(),
+          })
+          .optional(),
+        knowledgeSources: z.record(z.string(), z.unknown()).optional(),
+        styleProfile: z.record(z.string(), z.unknown()).optional(),
+        security: z.record(z.string(), z.unknown()).optional(),
+        runtime: z.record(z.string(), z.unknown()).optional(),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const deepMerge = (target: Record<string, unknown>, patch: Record<string, unknown>) => {
+          for (const [k, v] of Object.entries(patch)) {
+            if (
+              v &&
+              typeof v === "object" &&
+              !Array.isArray(v) &&
+              target[k] &&
+              typeof target[k] === "object" &&
+              !Array.isArray(target[k])
+            ) {
+              deepMerge(target[k] as Record<string, unknown>, v as Record<string, unknown>);
+            } else {
+              target[k] = v;
+            }
+          }
+        };
+
+        const saved = runtime.configStore.update((cfg) => {
+          const mutable = cfg as unknown as Record<string, unknown>;
+          if (input.modules) deepMerge(mutable.modules as Record<string, unknown>, input.modules);
+          if (input.knowledgeSources) {
+            deepMerge(mutable.knowledgeSources as Record<string, unknown>, input.knowledgeSources);
+          }
+          if (input.styleProfile) {
+            deepMerge(mutable.styleProfile as Record<string, unknown>, input.styleProfile);
+          }
+          if (input.security) deepMerge(mutable.security as Record<string, unknown>, input.security);
+          if (input.runtime) deepMerge(mutable.runtime as Record<string, unknown>, input.runtime);
+        });
+
+        runtime.configureJobsFromConfig();
+        return jsonContent({
+          ok: true,
+          configPath: runtime.configStore.paths.configPath,
+          modules: {
+            inbox: saved.modules.inbox.enabled,
+            archive: saved.modules.archive.enabled,
+            dailyDigest: saved.modules.dailyDigest.enabled,
+            styleReview: saved.modules.styleReview.enabled,
+          },
+        });
+      },
+    });
+
+    editor.add({
+      name: "run_job",
+      description:
+        "Manually trigger one of the built-in background jobs (`inbox-poll`, `archive-sync`, `daily-digest`, `style-review`).",
+      input: z.object({
+        job_id: z.enum(["inbox-poll", "archive-sync", "daily-digest", "style-review"]),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        runtime.configureJobsFromConfig();
+        const result = await runtime.scheduler.runNow(input.job_id, { manual: true });
+        return jsonContent({ ok: result.status !== "error", result });
+      },
+    });
+  });
+}

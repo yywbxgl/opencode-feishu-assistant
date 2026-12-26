@@ -1,0 +1,278 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConfigStore } from "../src/config/store.js";
+import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
+import { AssistantStorage } from "../src/core/storage.js";
+import { ArchiveService } from "../src/modules/archive/service.js";
+import {
+  archivePersonalRecapToDoc,
+  collectPersonalDayEvidence,
+  deliverPersonalRecapCard,
+  getTargetDateWindow,
+  parseDailyDocXml,
+} from "../src/modules/daily-digest/personal-recap.js";
+import { buildPersonalRecapCard } from "../src/core/card-templates.js";
+import {
+  mergeProjectBrief,
+  parseProjectBriefPayload,
+  renderProjectBriefMarkdown,
+} from "../src/modules/daily-digest/project-briefs.js";
+import { DailyDigestService } from "../src/modules/daily-digest/service.js";
+import type { SessionLauncher } from "../src/modules/inbox/service.js";
+
+describe("Dual-track DailyDigest module (project briefs + personal daily recap)", () => {
+  const tempDirs: string[] = [];
+  const stores: AssistantStorage[] = [];
+
+  afterEach(() => {
+    for (const s of stores.splice(0)) s.close();
+    for (const d of tempDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("merges three-section project briefs incrementally without losing evergreen knowledge", () => {
+    const initial = mergeProjectBrief(parseProjectBriefPayload(null), {
+      summary: "Core diagnostic platform",
+      currentBaseline: "v1.0",
+      upsertDecisions: [{ date: "2026-12-01", topic: "DoIP", conclusion: "Use ISO 13400", source: "Arch" }],
+      upsertLinks: [{ title: "Jira Board", url: "https://jira.local/1", note: "" }],
+      addRecentUpdates: [{ date: "2026-12-25", summary: "Finished DV test" }],
+    });
+
+    const updated = mergeProjectBrief(initial, {
+      currentBaseline: "v1.1",
+      upsertDecisions: [{ date: "2026-12-26", topic: "OTA", conclusion: "Enable dual bank", source: "Meeting" }],
+      addRecentUpdates: [{ date: "2026-12-26", summary: "Released v1.1" }],
+    });
+
+    expect(updated.currentBaseline).toBe("v1.1");
+    expect(updated.decisions).toHaveLength(2);
+    expect(updated.links).toHaveLength(1);
+    expect(updated.recentUpdates[0]?.date).toBe("2026-12-26");
+
+    const md = renderProjectBriefMarkdown("ALPHA", "Alpha 活文档", updated, "2026-12-26T14:00:00Z");
+    expect(md).toContain("## 一、项目画像与架构资料");
+    expect(md).toContain("## 二、当前动态态势");
+    expect(md).toContain("## 三、持久知识沉淀");
+    expect(md).toContain("v1.1");
+  });
+
+  it("collects personal sent messages (excluding self-chat/acks) + attended meetings, and delivers Card 2.0", async () => {
+    const win = getTargetDateWindow("2026-12-26", "Asia/Shanghai");
+    expect(win.startIso).toBe("2026-12-26T00:00:00+08:00");
+    expect(win.endIso).toBe("2026-12-26T23:59:59+08:00");
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Me" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_self",
+                  chat_id: "oc_self",
+                  chat_type: "p2p",
+                  chat_partner: { open_id: "ou_me", name: "Me" },
+                  msg_type: "text",
+                  content: "给自己发个备忘",
+                },
+                {
+                  message_id: "om_ack",
+                  chat_id: "oc_grp",
+                  chat_type: "group",
+                  msg_type: "text",
+                  content: "收到",
+                },
+                {
+                  message_id: "om_work",
+                  chat_id: "oc_grp",
+                  chat_type: "group",
+                  chat_name: "诊断群",
+                  parent_id: "om_parent",
+                  msg_type: "text",
+                  create_time: "2026-12-26T10:00:00+08:00",
+                  content: "已复现并提交了 DoIP 超时修复 patch",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-mget") && args.includes("user")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: { messages: [{ message_id: "om_parent", content: "DoIP 超时问题有进展吗？" }] },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "vc" && args[1] === "+search") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { meetings: [{ meeting_id: "mt_1", topic: "架构评审" }] } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "vc" && args[1] === "meeting") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              meeting: {
+                topic: "架构评审",
+                participants: [{ id: "ou_me", first_join_time: "1798180800", final_leave_time: "1798184400" }],
+                start_time: "14:00",
+                end_time: "15:00",
+              },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "vc" && args[1] === "+detail") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { note_id: "note_1", summary: "确认采用插件化重构方案" } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-send")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { message_id: "om_recap_bot" } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const evidence = await collectPersonalDayEvidence(lark, { dateLabel: "2026-12-26" });
+    expect(evidence.sentMessages).toHaveLength(1);
+    expect(evidence.sentMessages[0]?.replyToContent).toContain("DoIP 超时问题");
+    expect(evidence.meetings).toHaveLength(1);
+    expect(evidence.meetings[0]?.detailSnippet).toContain("插件化重构");
+
+    const delivered = await deliverPersonalRecapCard(lark, {
+      dateLabel: "2026-12-26",
+      workItems: ["提交了 DoIP 修复"],
+      communicationItems: ["参加架构评审会"],
+    });
+    expect(delivered.ok).toBe(true);
+    expect(delivered.messageId).toBe("om_recap_bot");
+  });
+
+  it("skips daily digest silently with 0 tokens when both tracks have no new activity", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-digest-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{"messages":[],"meetings":[]}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const archive = new ArchiveService(storage, lark, cfgStore);
+    const digest = new DailyDigestService(storage, lark, cfgStore, archive);
+
+    const createAndPrompt = vi.fn<SessionLauncher["createAndPrompt"]>();
+    const res = await digest.runDailyDigestCycle({ createAndPrompt }, { dateLabel: "2026-12-26" });
+    expect(res.sessionId).toBeNull();
+    expect(createAndPrompt).not.toHaveBeenCalled();
+  });
+
+  it("builds personal recap Card 2.0 and archives newest-first into Feishu XML doc idempotently", async () => {
+    const card = buildPersonalRecapCard({
+      dateLabel: "2026-12-25",
+      workItems: ["完成 DoIP 审查"],
+      communicationItems: ["参加排期会"],
+      archiveDocUrl: "https://example.feishu.cn/wiki/wikcnExampleDailyDoc",
+    });
+    expect((card.config as Record<string, unknown>).width_mode).toBe("fill");
+    expect((card.header as Record<string, unknown>).template).toBe("turquoise");
+
+    const parsed = parseDailyDocXml(
+      `<title id="t1">个人工作 daily</title><h2 id="h_25">2026-12-25</h2><p id="p1"><b>今天做了什么</b></p><ul><li id="l1">旧记录</li></ul><h2 id="h_24">2026-12-24</h2><p id="p2"><b>沟通</b></p><ul><li id="l2">昨天记录</li></ul>`,
+    );
+    expect(parsed.sections).toHaveLength(2);
+    expect(parsed.sections[0]).toEqual({
+      date: "2026-12-25",
+      headingId: "h_25",
+      bodyBlockIds: ["p1", "l1"],
+    });
+
+    const commands: string[][] = [];
+    let fetchCount = 0;
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      commands.push(args);
+      if (args.includes("+fetch")) {
+        fetchCount += 1;
+        const xml =
+          fetchCount === 1
+            ? `<title id="t1">个人工作 daily</title><h2 id="h_25">2026-12-25</h2><p id="p1"><b>今天做了什么</b></p><ul><li id="l1">旧记录</li></ul>`
+            : `<title id="t1">个人工作 daily</title><h2 id="h_25">2026-12-25</h2><p id="p_new"><b>今天做了什么</b></p><ul><li id="l_new">新记录</li></ul>`;
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { document: { content: xml } } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const archived = await archivePersonalRecapToDoc(lark, {
+      docUrl: "https://example.feishu.cn/wiki/wikcnExampleDailyDoc",
+      dateLabel: "2026-12-25",
+      workItems: ["新记录"],
+      communicationItems: [],
+    });
+    expect(archived.ok).toBe(true);
+    expect(archived.action).toBe("updated");
+    expect(archived.verified).toBe(true);
+    expect(commands.some((a) => a.includes("block_replace") && a.includes("p1") && a.includes("l1"))).toBe(true);
+  });
+});

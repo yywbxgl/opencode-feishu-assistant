@@ -1,0 +1,83 @@
+import { describe, expect, it, vi } from "vitest";
+import { LarkCliClient, LarkCliError, type LarkCommandRunner } from "../src/core/lark-client.js";
+
+describe("LarkCliClient", () => {
+  it("parses JSON even with non-JSON prefix lines and caches self identity", async () => {
+    const runner = vi.fn<LarkCommandRunner>().mockResolvedValue({
+      code: 0,
+      stdout:
+        'info: warming cache\n{"ok":true,"appId":"cli_123","identities":{"user":{"available":true,"openId":"ou_me","userName":"Me"},"bot":{"available":true}}}',
+      stderr: "",
+      timedOut: false,
+    });
+
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const id1 = await client.getSelfIdentity();
+    const id2 = await client.getSelfIdentity();
+
+    expect(id1).toEqual({
+      openId: "ou_me",
+      userName: "Me",
+      botAvailable: true,
+      appId: "cli_123",
+    });
+    expect(id2).toEqual(id1);
+    expect(runner).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries once on transient timeout and succeeds on second attempt", async () => {
+    const runner = vi
+      .fn<LarkCommandRunner>()
+      .mockResolvedValueOnce({ code: null, stdout: "", stderr: "", timedOut: true })
+      .mockResolvedValueOnce({
+        code: 0,
+        stdout: '{"ok":true,"data":{"messages":[{"message_id":"om_1"}]}}',
+        stderr: "",
+        timedOut: false,
+      });
+
+    const client = new LarkCliClient(
+      { cliPath: "/bin/echo", retryTransientTimeouts: true },
+      { runner },
+    );
+    const msgs = await client.searchMessages({ chatType: "p2p", pageSize: 10 });
+    expect(msgs).toHaveLength(1);
+    expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws LarkCliError on non-zero exit with structured error hint", async () => {
+    const runner = vi.fn<LarkCommandRunner>().mockResolvedValue({
+      code: 1,
+      stdout: '{"ok":false,"error":{"type":"auth","message":"token expired","hint":"run auth login"}}',
+      stderr: "",
+      timedOut: false,
+    });
+
+    const client = new LarkCliClient(
+      { cliPath: "/bin/echo", retryTransientTimeouts: false },
+      { runner },
+    );
+    await expect(client.runJson(["auth", "status"])).rejects.toThrow(LarkCliError);
+    await expect(client.runJson(["auth", "status"])).rejects.toThrow(/token expired.*run auth login/);
+  });
+
+  it("filters out p2p chats when reading feed shortcuts and reads feed_card_id", async () => {
+    const runner = vi.fn<LarkCommandRunner>().mockResolvedValue({
+      code: 0,
+      stdout: JSON.stringify({
+        ok: true,
+        data: {
+          shortcuts: [
+            { feed_card_id: "oc_p2p", detail: { chat_mode: "p2p", name: "" } },
+            { feed_card_id: "oc_grp", detail: { chat_mode: "group", name: "Project Group" } },
+          ],
+        },
+      }),
+      stderr: "",
+      timedOut: false,
+    });
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const shortcuts = await client.listFeedShortcuts();
+    expect(shortcuts).toEqual([{ chatId: "oc_grp", chatName: "Project Group" }]);
+  });
+});

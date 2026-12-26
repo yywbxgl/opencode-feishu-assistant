@@ -1,0 +1,116 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConfigStore } from "../src/config/store.js";
+import { LarkCliClient } from "../src/core/lark-client.js";
+import { AssistantStorage } from "../src/core/storage.js";
+import { isBotSender, isNoiseMessage } from "../src/modules/archive/filters.js";
+import { ArchiveService } from "../src/modules/archive/service.js";
+
+describe("Archive module (filters & sync)", () => {
+  const tempDirs: string[] = [];
+  const stores: AssistantStorage[] = [];
+
+  afterEach(() => {
+    for (const s of stores.splice(0)) s.close();
+    for (const d of tempDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("identifies bots and low-signal noise accurately", () => {
+    expect(isBotSender({ sender_type: "app", id: "cli_abc" })).toBe(true);
+    expect(isBotSender({ sender_type: "user", is_agent: true })).toBe(true);
+    expect(isBotSender({ sender_type: "user", id: "ou_123" })).toBe(false);
+
+    expect(isNoiseMessage("好的，收到！")).toBe(true);
+    expect(isNoiseMessage("@张三 👍")).toBe(true);
+    expect(isNoiseMessage("[图片]")).toBe(true);
+    expect(isNoiseMessage("DoIP 诊断报 0x31 负响应，麻烦看下 Gerrit #4821")).toBe(false);
+  });
+
+  it("syncs enabled P0/P1 watched chats, skips bots, tags noise, and supports search", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-arch-"));
+    tempDirs.push(dir);
+
+    const cfgStore = new ConfigStore(dir);
+    cfgStore.update((cfg) => {
+      cfg.modules.archive.enabled = true;
+      cfg.modules.archive.watchedChats = [
+        {
+          chatId: "oc_p0",
+          name: "Core Project",
+          tier: "P0",
+          project: "ALPHA",
+          keywords: ["ALPHA"],
+          enabled: true,
+          includeBots: false,
+          note: "",
+        },
+        {
+          chatId: "oc_p2",
+          name: "Paused Group",
+          tier: "P2",
+          project: "BETA",
+          keywords: [],
+          enabled: true,
+          includeBots: false,
+          note: "",
+        },
+      ];
+    });
+
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const runner = vi.fn().mockResolvedValue({
+      code: 0,
+      stdout: JSON.stringify({
+        ok: true,
+        data: {
+          messages: [
+            {
+              message_id: "om_bot",
+              sender: { id: "cli_bot", name: "Bot", sender_type: "app" },
+              msg_type: "text",
+              create_time: "2026-12-26T01:00:00Z",
+              content: "CI passed",
+            },
+            {
+              message_id: "om_ack",
+              sender: { id: "ou_1", name: "Alice", sender_type: "user" },
+              msg_type: "text",
+              create_time: "2026-12-26T02:00:00Z",
+              content: "收到，谢谢",
+            },
+            {
+              message_id: "om_real",
+              sender: { id: "ou_2", name: "Bob", sender_type: "user" },
+              msg_type: "text",
+              create_time: "2026-12-26T03:00:00Z",
+              content: "ALPHA 基线已切到 v3.1，联调通过",
+            },
+          ],
+        },
+      }),
+      stderr: "",
+      timedOut: false,
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const service = new ArchiveService(storage, lark, cfgStore);
+
+    const res = await service.syncWatchedChats({ pruneExpired: false });
+    expect(res.ok).toBe(true);
+    expect(res.syncedChats).toBe(1); // P2 skipped
+    expect(res.totalInserted).toBe(2); // bot skipped, ack + real archived
+
+    // Default search excludes noise
+    const hits = service.searchProjectChat({ project: "ALPHA" });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.messageId).toBe("om_real");
+
+    // Cursor updated
+    const cursors = storage.listChatSyncCursors();
+    expect(cursors[0]?.lastMessageTime).toBe("2026-12-26T03:00:00Z");
+  });
+});

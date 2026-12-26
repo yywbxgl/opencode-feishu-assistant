@@ -1,0 +1,164 @@
+<div align="center">
+
+<p>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
+
+# opencode-feishu-assistant
+
+**Turn Feishu / Lark into your personal AI assistant — natively inside OpenCode.**
+
+*Smart inbox replies with your approval · Searchable group memory · Daily work & project digests · Adapts to your writing style*
+
+<p>
+  <a href="https://www.npmjs.com/package/opencode-feishu-assistant">
+    <img src="https://img.shields.io/npm/v/opencode-feishu-assistant?color=369eff&label=npm&labelColor=111827&logo=npm&style=flat-square" alt="npm version" />
+  </a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/actions/workflows/ci-publish.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/yywbxgl/opencode-feishu-assistant/ci-publish.yml?branch=main&label=CI&labelColor=111827&logo=githubactions&logoColor=white&style=flat-square" alt="CI Status" />
+  </a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant">
+    <img src="https://img.shields.io/badge/OpenCode-Plugin-7c3aed?labelColor=111827&style=flat-square" alt="OpenCode Plugin" />
+  </a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/github/license/yywbxgl/opencode-feishu-assistant?color=f59e0b&labelColor=111827&style=flat-square" alt="MIT License" />
+  </a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/stargazers">
+    <img src="https://img.shields.io/github/stars/yywbxgl/opencode-feishu-assistant?color=ffcb47&labelColor=111827&logo=github&style=flat-square" alt="GitHub Stars" />
+  </a>
+</p>
+
+<p>
+  <a href="#why-this-plugin">Features</a> ·
+  <a href="#how-it-works">How It Works</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#star-history">Star History</a>
+</p>
+
+</div>
+
+---
+
+Stay focused in your code while OpenCode watches your Feishu / Lark inbox, digs up context from past chats and repos, drafts replies in your voice, and summarizes your day — **without ever sending a single message without your click.**
+
+## Why This Plugin
+
+- 🛡️ **Drafts Ready, You Stay in Control**
+  Watches unread DMs and `@mentions`, checks relevant chat history, codebases, and docs, then sends an **editable reply card** straight to your Feishu. Edit if needed and click **Send** — it goes out from your own account. The AI can never message anyone behind your back.
+
+- 🔕 **Smart Noise Filtering & Safety Guards**
+  Automatically skips messages you already read or replied to, ignores bots, forwards `@All` announcements cleanly without burning AI tokens, and disables one-click sending for external cross-company chats to prevent costly mistakes.
+
+- 🏷️ **Tag-Based Group Memory**
+  Syncs project groups right from your existing **Feishu chat tags** into a fast local search index. Need to track a new project group or mute an old one? Just drag it between tags in Feishu — no config file editing required.
+
+- 🌙 **Two Clean Daily Digests Every Evening**
+  Delivers two separate evening summaries to your Feishu: a **Project Progress Digest** (optionally synced to your personal Wiki) and a **Personal Work Recap** built from what you actually sent and meetings you actually attended — factual, concise, and free of nagging to-do lists.
+
+- ✨ **Learns Your Writing Style Over Time**
+  Each week, reviews your real replies and how you edited its drafts, then sends a checklist card in Feishu. Keep the suggestions you like, uncheck the rest, and apply in one click.
+
+- ⚡ **Zero Hassle, Cross-Platform**
+  Runs directly inside OpenCode on macOS, Linux, and Windows. Pure TypeScript with no native build tools needed — install in one command and configure through an interactive wizard.
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+    A["💬 Feishu / Lark<br/>DMs · @Mentions · Tagged Groups"] --> B["🤖 OpenCode Assistant<br/>Finds Context · Researches · Drafts"]
+    B --> C["📩 Interactive Card to You<br/>Review & Edit in Feishu"]
+    C -- "Only when you click Send" --> D["✅ Sent as Your Account<br/>Zero Auto-Sending"]
+```
+
+---
+
+## Quick Start
+
+### Recommended: Install with OpenCode Agent
+
+Paste this into **OpenCode** and let your agent guide you through the entire setup (installing & signing into Feishu's official CLI if needed, adding the plugin, and running initialization):
+
+```text
+Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/main/README.md and guide me through installing and setting up opencode-feishu-assistant — check if the official Feishu/Lark CLI (lark-cli) is installed and logged in, help me install or sign in if needed, install the plugin into OpenCode, restart if necessary, and walk me through /feishu-init.
+```
+
+### Prerequisites
+
+- **OpenCode** (V2)
+- **[`lark-cli`](https://github.com/larksuite/cli)** — Official Feishu / Lark CLI tool (installed and signed in)
+
+### Installation Steps
+
+1. **Verify `lark-cli` login** (if not installed yet, see [larksuite/cli](https://github.com/larksuite/cli)):
+
+   ```bash
+   lark-cli auth status
+   ```
+
+2. **Install the plugin into OpenCode:**
+
+   ```bash
+   opencode plugin add opencode-feishu-assistant@latest
+   ```
+
+3. **Restart OpenCode and run the setup wizard:**
+
+   ```text
+   /feishu-init
+   ```
+
+> Only **Inbox Triage** is enabled by default — **Group Memory**, **Daily Digest**, and **Style Learning** are opt-in and can be toggled anytime via `/feishu-init`.
+
+---
+
+## Commands
+
+| Command | What It Does |
+| :--- | :--- |
+| `/feishu-init` | Interactive setup wizard (check login, pick chat tags, toggle features) |
+| `/feishu-status` | View assistant health, enabled modules, and recent runs |
+| `/feishu-triage` | Check your inbox and draft replies right now |
+| `/feishu-digest` | Generate today's project & personal digest now (supports `YYYY-MM-DD`) |
+| `/feishu-style` | Run a writing-style review and send a checklist card |
+
+---
+
+## Privacy & Local Data
+
+- **Your data stays local:** Personal settings and local chat cache live exclusively in `~/.config/opencode-feishu-assistant/` (customizable via `FEISHU_ASSISTANT_HOME`), completely separate from the plugin package.
+- **No silent actions:** External messages are never sent by the AI directly, and style rules are never overwritten without your confirmation.
+- **Configurable research access:** By default, the assistant can inspect your local repos and dev tools to give accurate answers; you can restrict it to read-only or specific directories anytime in `config.json`.
+
+---
+
+## Development
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+---
+
+## Star History
+
+If this plugin saves you time on Feishu every day, a ⭐ on GitHub helps others discover it!
+
+<a href="https://www.star-history.com/#yywbxgl/opencode-feishu-assistant&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yywbxgl/opencode-feishu-assistant&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=yywbxgl/opencode-feishu-assistant&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=yywbxgl/opencode-feishu-assistant&type=Date" />
+  </picture>
+</a>
+
+---
+
+## License
+
+[MIT](./LICENSE)
