@@ -80,4 +80,47 @@ describe("LarkCliClient", () => {
     const shortcuts = await client.listFeedShortcuts();
     expect(shortcuts).toEqual([{ chatId: "oc_grp", chatName: "Project Group" }]);
   });
+
+  it("sends a plain-text fallback alert to owner when sendCardAsBot fails and respects alert cooldown", async () => {
+    const sentTexts: string[] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("interactive")) {
+        return {
+          code: 1,
+          stdout: '{"ok":false,"error":{"type":"api","message":"ErrCode 200621 invalid card json"}}',
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("--text")) {
+        sentTexts.push(opts.stdinText ?? "");
+        return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_err_text"}}', stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const client = new LarkCliClient({ cliPath: "/bin/echo", retryTransientTimeouts: false }, { runner });
+    const sampleCard = { schema: "2.0", header: { title: { content: "测试卡片" } } };
+
+    await expect(client.sendCardAsBot({ userId: "ou_me", card: sampleCard })).rejects.toThrow(/200621/);
+    // Second identical failure within cooldown should not spam another alert
+    await expect(client.sendCardAsBot({ userId: "ou_me", card: sampleCard })).rejects.toThrow(/200621/);
+
+    expect(sentTexts).toHaveLength(1);
+    expect(sentTexts[0]).toContain("飞书卡片发送失败");
+    expect(sentTexts[0]).toContain("测试卡片");
+    expect(sentTexts[0]).toContain("200621");
+  });
 });

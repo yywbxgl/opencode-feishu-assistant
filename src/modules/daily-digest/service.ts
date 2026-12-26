@@ -1,5 +1,8 @@
 import type { ConfigStore } from "../../config/store.js";
-import { buildProjectEveningBriefCard } from "../../core/card-templates.js";
+import {
+  buildPersonalRecapCard,
+  buildProjectEveningBriefCard,
+} from "../../core/card-templates.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { createLogger, type Logger } from "../../core/logger.js";
 import type { ArchivedChatMessage, AssistantStorage } from "../../core/storage.js";
@@ -181,9 +184,17 @@ export class DailyDigestService {
           wikiSynced = true;
         }
       } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
         this.logger.warn("Failed to sync project brief to Feishu Wiki", {
           project: params.project,
-          error: err instanceof Error ? err.message : String(err),
+          error: errMsg,
+        });
+        await this.lark.notifyOwnerError({
+          scope: `项目活文档同步 Wiki 失败 (${params.project})`,
+          message: errMsg,
+          detail: "项目活文档已保存到本地数据库，但写入飞书 Wiki 失败。",
+          dedupeKey: `wiki-sync-err:${params.project}`,
+          cooldownMs: 30 * 60 * 1000,
         });
       }
 
@@ -281,16 +292,65 @@ export class DailyDigestService {
 
     let archive: { ok: boolean; action: string; verified: boolean; docUrl: string } | null = null;
     if ((params.archiveToDoc ?? true) && prCfg.archiveDocUrl) {
-      archive = await archivePersonalRecapToDoc(this.lark, {
-        docUrl: prCfg.archiveDocUrl,
-        profile: prCfg.archiveDocProfile,
-        dateLabel: params.dateLabel,
-        workItems,
-        communicationItems,
-      });
+      try {
+        archive = await archivePersonalRecapToDoc(this.lark, {
+          docUrl: prCfg.archiveDocUrl,
+          profile: prCfg.archiveDocProfile,
+          dateLabel: params.dateLabel,
+          workItems,
+          communicationItems,
+        });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        this.logger.warn("Failed to archive personal recap to Feishu doc", {
+          dateLabel: params.dateLabel,
+          error: errMsg,
+        });
+        await this.lark.notifyOwnerError({
+          scope: `个人工作回顾文档归档失败 (${params.dateLabel})`,
+          message: errMsg,
+          detail: "个人晚报卡片已尝试推送，但写入个人日报飞书文档失败。",
+          dedupeKey: `personal-doc-archive-err:${params.dateLabel}`,
+          cooldownMs: 0,
+        });
+      }
     }
 
     return { ok: cardRes.ok, messageId: cardRes.messageId, archive };
+  }
+
+  /** Push a lightweight 0-Token notice when a daily digest track has no new activity. */
+  private async pushEmptyTrackNotice(params: {
+    track: "project" | "personal";
+    dateLabel: string;
+    note: string;
+  }): Promise<{ ok: boolean; messageId: string | null }> {
+    const identity = await this.lark.getSelfIdentity();
+    if (!identity.botAvailable) return { ok: false, messageId: null };
+
+    const config = this.configStore.load();
+    const card =
+      params.track === "project"
+        ? buildProjectEveningBriefCard({
+            dateLabel: params.dateLabel,
+            projectUpdates: [],
+            wikiIndexUrl: config.modules.dailyDigest.projectBrief.parentUrl || undefined,
+            emptyNote: params.note,
+          })
+        : buildPersonalRecapCard({
+            dateLabel: params.dateLabel,
+            workItems: [],
+            communicationItems: [],
+            archiveDocUrl: config.modules.dailyDigest.personalRecap.archiveDocUrl || undefined,
+            emptyNote: params.note,
+          });
+
+    const sent = await this.lark.sendCardAsBot({
+      userId: identity.openId,
+      card,
+      idempotencyKey: `${params.track}-empty-notice-${params.dateLabel}`,
+    });
+    return { ok: true, messageId: sent.message_id ? String(sent.message_id) : null };
   }
 
   async runDailyDigestCycle(
@@ -330,12 +390,14 @@ export class DailyDigestService {
 
     // 3. 0-Token gate for Track 2 (Personal Daily Recap)
     let personalEvidence: PersonalDayEvidence | null = null;
+    let personalEvidenceError: string | null = null;
     if (digestCfg.personalRecap.enabled) {
       try {
         personalEvidence = await this.collectPersonalRecap(window.dateLabel);
       } catch (err) {
+        personalEvidenceError = err instanceof Error ? err.message : String(err);
         this.logger.warn("Personal daily recap evidence check failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: personalEvidenceError,
         });
       }
     }
@@ -345,9 +407,64 @@ export class DailyDigestService {
         (personalEvidence.sentMessages.length > 0 || personalEvidence.meetings.length > 0),
     );
 
+    // 4. Always notify enabled tracks that had no new activity (0 LLM tokens, no silent skip)
+    const emptyNotices: string[] = [];
+    if (
+      digestCfg.projectBrief.enabled &&
+      digestCfg.projectBrief.pushEveningCard &&
+      activeProjects.length === 0
+    ) {
+      const note = syncWarning
+        ? `今日暂无新增项目群实质讨论，项目活文档无需更新。\n\n⚠️ 同步提示：${syncWarning}`
+        : "今日暂无新增项目群实质讨论，项目活文档无需更新。";
+      try {
+        const res = await this.pushEmptyTrackNotice({
+          track: "project",
+          dateLabel: window.dateLabel,
+          note,
+        });
+        if (res.ok) emptyNotices.push("project-empty");
+      } catch (err) {
+        this.logger.warn("Failed to push empty project evening brief notice", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (
+      digestCfg.personalRecap.enabled &&
+      digestCfg.personalRecap.pushMarkdownMessage &&
+      !hasPersonalEvidence
+    ) {
+      if (personalEvidenceError) {
+        await this.lark.notifyOwnerError({
+          scope: `个人晚报数据采集失败 (${window.dateLabel})`,
+          message: personalEvidenceError,
+          detail: "定时晚报已正常触发，但拉取本人当日消息/会议记录失败，未生成今日个人工作回顾。",
+          dedupeKey: `daily-digest-personal-err:${window.dateLabel}`,
+          cooldownMs: 0,
+        });
+        emptyNotices.push("personal-error-alert");
+      } else {
+        try {
+          const res = await this.pushEmptyTrackNotice({
+            track: "personal",
+            dateLabel: window.dateLabel,
+            note: "今日未检测到本人发送的工作消息或已结束会议，无需归档个人日报。",
+          });
+          if (res.ok) emptyNotices.push("personal-empty");
+        } catch (err) {
+          this.logger.warn("Failed to push empty personal recap notice", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
     if (activeProjects.length === 0 && !hasPersonalEvidence) {
+      const noticeSuffix = emptyNotices.length > 0 ? `; notices=${emptyNotices.join(",")}` : "";
       return {
-        summary: `no new project or personal activity for ${window.dateLabel} (0 tokens)`,
+        summary: `no new project or personal activity for ${window.dateLabel} (0 tokens${noticeSuffix})`,
         sessionId: null,
       };
     }
@@ -374,8 +491,9 @@ export class DailyDigestService {
         }),
     });
 
+    const noticeSuffix = emptyNotices.length > 0 ? `, notices=${emptyNotices.join(",")}` : "";
     return {
-      summary: `dispatched digest (${activeProjects.length} projects, personal=${hasPersonalEvidence}) -> ${sessionId}`,
+      summary: `dispatched digest (${activeProjects.length} projects, personal=${hasPersonalEvidence}${noticeSuffix}) -> ${sessionId}`,
       sessionId,
     };
   }

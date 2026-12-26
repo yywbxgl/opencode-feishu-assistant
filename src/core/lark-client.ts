@@ -173,6 +173,7 @@ export class LarkCliClient {
   private resolvedCliPath: string | null = null;
   private cachedIdentity: SelfIdentity | null = null;
   private readonly externalChatCache = new Map<string, boolean>();
+  private readonly errorAlertTimestamps = new Map<string, number>();
 
   constructor(
     config?: Partial<LarkConfig>,
@@ -569,10 +570,89 @@ export class LarkCliClient {
   // IM Write Operations (Bot notifications + User reply restricted to CardRouter)
   // -------------------------------------------------------------------------
 
+  async sendTextAsBot(params: {
+    userId: string;
+    text: string;
+    idempotencyKey?: string;
+  }): Promise<Record<string, unknown>> {
+    const args = [
+      "im",
+      "+messages-send",
+      "--as",
+      "bot",
+      "--user-id",
+      params.userId,
+      "--text",
+      "-",
+      "--format",
+      "json",
+    ];
+    if (params.idempotencyKey) {
+      args.push("--idempotency-key", params.idempotencyKey.slice(0, 50));
+    }
+    const payload = await this.runJson(args, { stdinText: params.text });
+    return ((payload.data ?? payload) as Record<string, unknown>);
+  }
+
+  /**
+   * Best-effort plain-text error alert pushed to the owner's Feishu bot DM.
+   * Uses plain `--text` (no Card 2.0 schema) so alerts still get through even when
+   * interactive card sending or card callbacks fail. Never throws.
+   */
+  async notifyOwnerError(params: {
+    scope: string;
+    message: string;
+    detail?: string;
+    dedupeKey?: string;
+    cooldownMs?: number;
+  }): Promise<boolean> {
+    const cooldownMs = params.cooldownMs ?? 15 * 60 * 1000;
+    const key = params.dedupeKey ?? `${params.scope}:${params.message.slice(0, 80)}`;
+    const now = Date.now();
+    if (cooldownMs > 0) {
+      const last = this.errorAlertTimestamps.get(key);
+      if (last !== undefined && now - last < cooldownMs) {
+        return false;
+      }
+    }
+
+    try {
+      const identity = await this.getSelfIdentity();
+      if (!identity.botAvailable || !identity.openId) {
+        return false;
+      }
+      const cleanMessage = params.message.replace(/\s+/g, " ").trim().slice(0, 300);
+      const lines = [
+        `⚠️ [飞书助理异常] ${params.scope}`,
+        `原因：${cleanMessage || "未知错误"}`,
+      ];
+      if (params.detail && params.detail.trim()) {
+        lines.push(`详情：${params.detail.replace(/\s+/g, " ").trim().slice(0, 400)}`);
+      }
+      lines.push("提示：可在 OpenCode 运行 /feishu-status 查看运行状态。");
+
+      await this.sendTextAsBot({
+        userId: identity.openId,
+        text: lines.join("\n"),
+      });
+      if (cooldownMs > 0) {
+        this.errorAlertTimestamps.set(key, now);
+      }
+      return true;
+    } catch (alertErr) {
+      this.logger.warn("Failed to deliver owner error alert via bot", {
+        scope: params.scope,
+        error: alertErr instanceof Error ? alertErr.message : String(alertErr),
+      });
+      return false;
+    }
+  }
+
   async sendCardAsBot(params: {
     userId: string;
     card: Record<string, unknown>;
     idempotencyKey?: string;
+    notifyOnError?: boolean;
   }): Promise<Record<string, unknown>> {
     const args = [
       "im",
@@ -591,8 +671,24 @@ export class LarkCliClient {
     if (params.idempotencyKey) {
       args.push("--idempotency-key", params.idempotencyKey.slice(0, 50));
     }
-    const payload = await this.runJson(args, { stdinText: JSON.stringify(params.card) });
-    return ((payload.data ?? payload) as Record<string, unknown>);
+    try {
+      const payload = await this.runJson(args, { stdinText: JSON.stringify(params.card) });
+      return ((payload.data ?? payload) as Record<string, unknown>);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (params.notifyOnError !== false) {
+        const headerTitle =
+          (params.card.header as { title?: { content?: unknown } } | undefined)?.title?.content;
+        await this.notifyOwnerError({
+          scope: "飞书卡片发送失败",
+          message: errMsg,
+          detail: headerTitle ? `卡片标题：${String(headerTitle)}` : undefined,
+          dedupeKey: `send-card-err:${String(headerTitle ?? "")}:${errMsg.slice(0, 60)}`,
+          cooldownMs: 5 * 60 * 1000,
+        });
+      }
+      throw err;
+    }
   }
 
   async createWikiMarkdownDoc(params: {

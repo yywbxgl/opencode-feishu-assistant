@@ -190,14 +190,15 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(delivered.messageId).toBe("om_recap_bot");
   });
 
-  it("skips daily digest silently with 0 tokens when both tracks have no new activity", async () => {
+  it("sends lightweight 0-token empty notices instead of silent skip when tracks have no new activity", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-digest-"));
     tempDirs.push(dir);
     const cfgStore = new ConfigStore(dir);
     const storage = new AssistantStorage(cfgStore.paths.dbPath);
     stores.push(storage);
 
-    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+    const sentCards: Array<{ args: string[]; stdinText?: string }> = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
       if (args[0] === "auth") {
         return {
           code: 0,
@@ -206,6 +207,15 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
             appId: "cli_1",
             identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
           }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-send")) {
+        sentCards.push({ args, stdinText: opts.stdinText });
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { message_id: `om_empty_${sentCards.length}` } }),
           stderr: "",
           timedOut: false,
         };
@@ -221,6 +231,56 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     const res = await digest.runDailyDigestCycle({ createAndPrompt }, { dateLabel: "2026-12-26" });
     expect(res.sessionId).toBeNull();
     expect(createAndPrompt).not.toHaveBeenCalled();
+    expect(sentCards).toHaveLength(2);
+    expect(sentCards[0]?.stdinText).toContain("今日暂无新增项目群实质讨论");
+    expect(sentCards[1]?.stdinText).toContain("今日未检测到本人发送的工作消息或已结束会议");
+  });
+
+  it("alerts owner via bot when personal recap evidence collection fails during daily digest", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-digest-err-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const alerts: string[] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search")) {
+        return {
+          code: 1,
+          stdout: '{"ok":false,"error":{"type":"api","message":"im search scope missing"}}',
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-send") && args.includes("--text")) {
+        alerts.push(opts.stdinText ?? "");
+        return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_alert_1"}}', stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo", retryTransientTimeouts: false }, { runner });
+    const archive = new ArchiveService(storage, lark, cfgStore);
+    const digest = new DailyDigestService(storage, lark, cfgStore, archive);
+
+    const createAndPrompt = vi.fn<SessionLauncher["createAndPrompt"]>();
+    const res = await digest.runDailyDigestCycle({ createAndPrompt }, { dateLabel: "2026-12-26" });
+    expect(res.sessionId).toBeNull();
+    expect(res.summary).toContain("personal-error-alert");
+    expect(alerts.some((a) => a.includes("个人晚报数据采集失败") && a.includes("im search scope missing"))).toBe(true);
   });
 
   it("builds personal recap Card 2.0 and archives newest-first into Feishu XML doc idempotently", async () => {

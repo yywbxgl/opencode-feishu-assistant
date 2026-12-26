@@ -64,4 +64,73 @@ describe("CardActionRouter", () => {
     expect(second).toEqual({ ok: true, ignored: true, reason: "duplicate_event" });
     expect(styleHandler).toHaveBeenCalledTimes(1);
   });
+
+  it("alerts owner via bot when card handler throws or UI card refresh fails", async () => {
+    const storage = new AssistantStorage(":memory:");
+    stores.push(storage);
+    const alerts: string[] = [];
+
+    const runner = vi.fn(async (_exe: string, args: string[], opts: { stdinText?: string }) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_owner", userName: "Owner" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("/open-apis/interactive/v1/card/update")) {
+        return {
+          code: 1,
+          stdout: '{"ok":false,"error":{"type":"api","message":"card token expired"}}',
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-send") && args.includes("--text")) {
+        alerts.push(opts.stdinText ?? "");
+        return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_alert"}}', stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo", retryTransientTimeouts: false }, { runner });
+    const router = new CardActionRouter(storage, lark, { selfOpenId: "ou_owner" });
+
+    router.registerAction("draft:send", async () => {
+      throw new Error("reply scope missing");
+    });
+    router.registerAction("style:apply", async () => ({
+      ok: true,
+      action: "style:apply",
+      updatedCard: { schema: "2.0", header: { title: { content: "已采纳" } } },
+    }));
+
+    await expect(
+      router.handleRawEvent({
+        event_id: "evt_boom",
+        operator_id: "ou_owner",
+        message_id: "om_card_1",
+        action_value: JSON.stringify({ action: "draft:send", draft_id: "drf_1" }),
+      }),
+    ).rejects.toThrow(/reply scope missing/);
+
+    const styleRes = await router.handleRawEvent({
+      event_id: "evt_update_fail",
+      operator_id: "ou_owner",
+      token: "c-expired",
+      action_value: JSON.stringify({ action: "style:apply", proposal_id: "stp_1" }),
+    });
+    expect(styleRes.ok).toBe(true);
+
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toContain("飞书卡片交互失败 (draft:send)");
+    expect(alerts[0]).toContain("reply scope missing");
+    expect(alerts[1]).toContain("飞书卡片状态刷新失败 (style:apply)");
+    expect(alerts[1]).toContain("card token expired");
+  });
 });

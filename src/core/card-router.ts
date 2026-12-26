@@ -133,7 +133,44 @@ export class CardActionRouter {
       return { ok: true, ignored: true, reason: "unhandled_action", action: actionKey };
     }
 
-    const result = await handler(event);
+    let result: CardActionResult;
+    try {
+      result = await handler(event);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.logger.error("Card action handler threw an error", {
+        actionKey,
+        eventId: event.eventId,
+        error: errMsg,
+      });
+      await this.lark.notifyOwnerError({
+        scope: `飞书卡片交互失败 (${actionKey})`,
+        message: errMsg,
+        detail: event.messageId ? `卡片消息 ID：${event.messageId}` : undefined,
+        cooldownMs: 0,
+      });
+      throw err;
+    }
+
+    if (
+      !result.ok &&
+      (!result.ignored ||
+        result.reason === "draft_not_found" ||
+        result.reason === "proposal_not_found")
+    ) {
+      const friendlyReason =
+        result.reason === "draft_not_found"
+          ? "未找到对应草稿（可能已过期或被清理）"
+          : result.reason === "proposal_not_found"
+            ? "未找到对应风格提案（可能已过期或被清理）"
+            : result.reason || "操作未成功完成";
+      await this.lark.notifyOwnerError({
+        scope: `飞书卡片操作未完成 (${actionKey})`,
+        message: friendlyReason,
+        detail: event.messageId ? `卡片消息 ID：${event.messageId}` : undefined,
+        cooldownMs: 0,
+      });
+    }
 
     if (result.updatedCard && event.token) {
       try {
@@ -142,9 +179,16 @@ export class CardActionRouter {
           card: result.updatedCard,
         });
       } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
         this.logger.warn("Card action succeeded but UI card update failed", {
           actionKey,
-          error: err instanceof Error ? err.message : String(err),
+          error: errMsg,
+        });
+        await this.lark.notifyOwnerError({
+          scope: `飞书卡片状态刷新失败 (${actionKey})`,
+          message: errMsg,
+          detail: "对应操作已执行完成，但刷新原卡片界面失败，请以实际发送/配置结果为准。",
+          cooldownMs: 0,
         });
       }
     }
@@ -229,6 +273,15 @@ export class CardActionRouter {
         signal,
         delayMs,
       });
+      if (this.reconnectAttempt === 3) {
+        void this.lark.notifyOwnerError({
+          scope: "飞书卡片回调长连接持续断开",
+          message: `card.action.trigger 已连续重连 ${this.reconnectAttempt} 次（exit=${String(code)}, signal=${String(signal)}）`,
+          detail: "重连期间点击飞书卡片按钮可能无响应，插件正在后台自动退避重连。",
+          dedupeKey: "card-router-disconnect",
+          cooldownMs: 30 * 60 * 1000,
+        });
+      }
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null;
         this.spawnListener();

@@ -117,12 +117,29 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
         }),
       ],
       [
+        "project_evening_brief_empty",
+        buildProjectEveningBriefCard({
+          dateLabel: "2026-12-26",
+          projectUpdates: [],
+          emptyNote: "今日暂无新增项目群实质讨论，项目活文档无需更新。",
+        }),
+      ],
+      [
         "personal_recap",
         buildPersonalRecapCard({
           dateLabel: "2026-12-25",
           workItems: ["审查了 PR #101"],
           communicationItems: ["参加排期会"],
           archiveDocUrl: "https://example/daily",
+        }),
+      ],
+      [
+        "personal_recap_empty",
+        buildPersonalRecapCard({
+          dateLabel: "2026-12-26",
+          workItems: [],
+          communicationItems: [],
+          emptyNote: "今日未检测到本人发送的工作消息或已结束会议，无需归档个人日报。",
         }),
       ],
       [

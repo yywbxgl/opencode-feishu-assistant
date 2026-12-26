@@ -56,6 +56,7 @@ export {
 } from "./modules/style-review/service.js";
 export { buildTriagePermissions } from "./opencode/agents.js";
 export { parseModelRef } from "./opencode/launcher.js";
+export { BackgroundSessionMonitor } from "./opencode/session-monitor.js";
 
 export default Plugin.define({
   id: "opencode-feishu-assistant",
@@ -64,7 +65,8 @@ export default Plugin.define({
     const { runtime, release } = acquireSharedRuntime(homeDir);
     const config = runtime.getConfig();
 
-    runtime.setSessionLauncher(createOpenCodeSessionLauncher(ctx));
+    runtime.setSessionLauncher(createOpenCodeSessionLauncher(ctx, runtime.sessionMonitor));
+    runtime.sessionMonitor.attachOpenCodeEvents(ctx);
 
     await registerFeishuAgents(ctx, runtime);
     await registerFeishuTools(ctx, runtime);

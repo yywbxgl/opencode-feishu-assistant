@@ -5,6 +5,7 @@ import { ArchiveService } from "../modules/archive/service.js";
 import { DailyDigestService } from "../modules/daily-digest/service.js";
 import { InboxService, type SessionLauncher } from "../modules/inbox/service.js";
 import { StyleReviewService } from "../modules/style-review/service.js";
+import { BackgroundSessionMonitor } from "../opencode/session-monitor.js";
 import { CardActionRouter } from "./card-router.js";
 import { LarkCliClient } from "./lark-client.js";
 import { createLogger, type Logger } from "./logger.js";
@@ -26,6 +27,7 @@ export interface AssistantRuntime {
   readonly inbox: InboxService;
   readonly dailyDigest: DailyDigestService;
   readonly styleReview: StyleReviewService;
+  readonly sessionMonitor: BackgroundSessionMonitor;
   readonly logger: Logger;
   isLeader(): boolean;
   getConfig(): AssistantConfig;
@@ -63,6 +65,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
   readonly inbox: InboxService;
   readonly dailyDigest: DailyDigestService;
   readonly styleReview: StyleReviewService;
+  readonly sessionMonitor: BackgroundSessionMonitor;
   readonly logger: Logger;
 
   private leader = false;
@@ -77,6 +80,9 @@ class AssistantRuntimeImpl implements AssistantRuntime {
     const config = this.configStore.load();
     this.storage = new AssistantStorage(this.configStore.paths.dbPath);
     this.lark = new LarkCliClient(config.lark, { logger: this.logger.child("lark") });
+    this.sessionMonitor = new BackgroundSessionMonitor(this.lark, {
+      logger: this.logger.child("session-monitor"),
+    });
     this.scheduler = new AssistantScheduler(this.storage, { logger: this.logger.child("scheduler") });
     this.cardRouter = new CardActionRouter(this.storage, this.lark, {
       logger: this.logger.child("cards"),
@@ -135,6 +141,13 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       onConsecutiveErrors: async (count, lastError) => {
         if (count === 3) {
           this.logger.error("Inbox poll failed 3 times consecutively", { lastError });
+          await this.lark.notifyOwnerError({
+            scope: "收件箱轮询连续失败 (inbox-poll)",
+            message: lastError,
+            detail: "已连续失败 3 次，请检查网络或 lark-cli 登录状态。",
+            dedupeKey: "job-err:inbox-poll",
+            cooldownMs: 30 * 60 * 1000,
+          });
         }
       },
     });
@@ -155,6 +168,18 @@ class AssistantRuntimeImpl implements AssistantRuntime {
           summary: `tags=${res.discoveredFromTags} synced=${res.syncedChats} inserted=${res.totalInserted} pruned=${res.prunedExpired} errors=${res.errors.length}`,
         };
       },
+      onConsecutiveErrors: async (count, lastError) => {
+        if (count === 3) {
+          this.logger.error("Archive sync failed 3 times consecutively", { lastError });
+          await this.lark.notifyOwnerError({
+            scope: "项目群归档同步连续失败 (archive-sync)",
+            message: lastError,
+            detail: "已连续失败 3 次，请检查网络或 lark-cli 权限。",
+            dedupeKey: "job-err:archive-sync",
+            cooldownMs: 60 * 60 * 1000,
+          });
+        }
+      },
     });
 
     // Job 3: Dual-track daily digest (Project briefs Card 2.0 + Personal work recap Markdown)
@@ -174,6 +199,18 @@ class AssistantRuntimeImpl implements AssistantRuntime {
         const res = await this.dailyDigest.runDailyDigestCycle(this.sessionLauncher);
         return { summary: res.summary };
       },
+      onConsecutiveErrors: async (count, lastError) => {
+        if (count === 1) {
+          this.logger.error("Daily digest failed", { lastError });
+          await this.lark.notifyOwnerError({
+            scope: "每日晚报任务执行失败 (daily-digest)",
+            message: lastError,
+            detail: "今日定时晚报未能正常完成，可在 OpenCode 手动执行 /feishu-digest 重试。",
+            dedupeKey: "job-err:daily-digest",
+            cooldownMs: 10 * 60 * 1000,
+          });
+        }
+      },
     });
 
     // Job 4: Weekly style self-evolution review
@@ -192,6 +229,18 @@ class AssistantRuntimeImpl implements AssistantRuntime {
         }
         const res = await this.styleReview.runStyleReviewCycle(this.sessionLauncher);
         return { summary: res.summary };
+      },
+      onConsecutiveErrors: async (count, lastError) => {
+        if (count === 1) {
+          this.logger.error("Style review failed", { lastError });
+          await this.lark.notifyOwnerError({
+            scope: "每周风格自进化任务失败 (style-review)",
+            message: lastError,
+            detail: "可在 OpenCode 手动执行 /feishu-style 重试。",
+            dedupeKey: "job-err:style-review",
+            cooldownMs: 10 * 60 * 1000,
+          });
+        }
       },
     });
   }
@@ -256,6 +305,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
 
   stop(): void {
     this.stopBackgroundOnly();
+    this.sessionMonitor.stop();
     this.storage.close();
   }
 }

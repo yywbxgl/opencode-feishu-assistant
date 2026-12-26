@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import type { SessionLauncher } from "../modules/inbox/service.js";
+import type { BackgroundSessionMonitor } from "./session-monitor.js";
 
 export function parseModelRef(
   raw?: string,
@@ -21,23 +22,40 @@ export function parseModelRef(
   return { providerID, id: rest };
 }
 
-export function createOpenCodeSessionLauncher(ctx: Plugin.Context): SessionLauncher {
+export function createOpenCodeSessionLauncher(
+  ctx: Plugin.Context,
+  monitor?: BackgroundSessionMonitor,
+): SessionLauncher {
   return {
     async createAndPrompt(params) {
       const model = parseModelRef(params.model);
       const directory = params.directory?.trim() || ctx.location.directory;
-      const created = await ctx.session.create({
-        title: params.title,
-        agent: params.agent,
-        model: model ?? null,
-        location: { directory },
-      });
-      const promptText = params.promptBuilder(created.id);
-      await ctx.session.prompt({
-        sessionID: created.id,
-        text: promptText,
-      });
-      return { sessionId: created.id };
+      try {
+        const created = await ctx.session.create({
+          title: params.title,
+          agent: params.agent,
+          model: model ?? null,
+          location: { directory },
+        });
+        monitor?.trackSession({
+          sessionId: created.id,
+          agent: params.agent,
+          title: params.title,
+        });
+        const promptText = params.promptBuilder(created.id);
+        await ctx.session.prompt({
+          sessionID: created.id,
+          text: promptText,
+        });
+        return { sessionId: created.id };
+      } catch (err) {
+        await monitor?.reportLaunchFailure({
+          agent: params.agent,
+          title: params.title,
+          error: err,
+        });
+        throw err;
+      }
     },
   };
 }

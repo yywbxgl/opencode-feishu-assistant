@@ -353,6 +353,7 @@ export function buildProjectEveningBriefCard(params: {
   projectUpdates: Array<{ project: string; summary: string; wikiUrl?: string }>;
   highlights?: string[];
   wikiIndexUrl?: string;
+  emptyNote?: string;
 }): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];
 
@@ -366,6 +367,31 @@ export function buildProjectEveningBriefCard(params: {
       content: `**项目最新进展**\n${lines.join("\n")}`,
       text_size: "normal",
       margin: "0px 0px 10px 0px",
+    });
+  } else if (!params.highlights || params.highlights.length === 0) {
+    elements.push({
+      tag: "column_set",
+      flex_mode: "none",
+      background_style: "grey-50",
+      margin: "0px 0px 10px 0px",
+      columns: [
+        {
+          tag: "column",
+          width: "weighted",
+          weight: 1,
+          padding: "10px 12px",
+          elements: [
+            {
+              tag: "markdown",
+              content:
+                params.emptyNote?.trim() ||
+                "今日暂无新增项目群实质讨论，项目活文档无需更新。",
+              text_size: "normal",
+              margin: "0px",
+            },
+          ],
+        },
+      ],
     });
   }
 
@@ -433,8 +459,36 @@ export function buildPersonalRecapCard(params: {
   workItems: string[];
   communicationItems: string[];
   archiveDocUrl?: string;
+  emptyNote?: string;
 }): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];
+
+  if (params.workItems.length === 0 && params.communicationItems.length === 0) {
+    elements.push({
+      tag: "column_set",
+      flex_mode: "none",
+      background_style: "grey-50",
+      margin: "0px 0px 10px 0px",
+      columns: [
+        {
+          tag: "column",
+          width: "weighted",
+          weight: 1,
+          padding: "10px 12px",
+          elements: [
+            {
+              tag: "markdown",
+              content:
+                params.emptyNote?.trim() ||
+                "今日未检测到本人发送的工作消息或已结束会议，无需归档个人日报。",
+              text_size: "normal",
+              margin: "0px",
+            },
+          ],
+        },
+      ],
+    });
+  }
 
   if (params.workItems.length > 0) {
     elements.push({
