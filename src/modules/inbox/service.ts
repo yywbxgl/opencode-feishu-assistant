@@ -72,11 +72,21 @@ export class InboxService {
     const cfg = config.modules.inbox;
     const identity = await this.lark.getSelfIdentity();
 
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const savedCursor = opts?.ignoreCursor ? null : this.storage.getKv("poll_cursor_iso");
     const lookbackMinutes = opts?.lookbackMinutes ?? cfg.lookbackMinutes;
-    const startIso =
-      savedCursor ?? new Date(Date.now() - lookbackMinutes * 60 * 1000).toISOString();
-    const nowIso = new Date().toISOString();
+    const overlapMs = (cfg.cursorOverlapSeconds ?? 180) * 1000;
+
+    let startIso: string;
+    if (savedCursor) {
+      const savedMs = Date.parse(savedCursor);
+      startIso = Number.isFinite(savedMs)
+        ? new Date(savedMs - overlapMs).toISOString()
+        : savedCursor;
+    } else {
+      startIso = new Date(nowMs - lookbackMinutes * 60 * 1000).toISOString();
+    }
 
     const rawCandidates: Array<{ raw: Record<string, unknown>; source: "p2p" | "at_me" }> = [];
 
@@ -230,6 +240,7 @@ export class InboxService {
     }
 
     const limited = candidates.slice(0, cfg.maxMessagesPerPoll);
+    const hasRemaining = candidates.length > limited.length;
     const shouldAdvance = opts?.advanceCursor ?? true;
 
     if (shouldAdvance) {
@@ -244,7 +255,12 @@ export class InboxService {
           status: "dispatched",
         });
       }
-      this.storage.setKv("poll_cursor_iso", nowIso);
+      if (!hasRemaining) {
+        this.storage.setKv("poll_cursor_iso", nowIso);
+      } else if (!savedCursor) {
+        // Pin initial lookback start so remaining backlog messages stay inside the window next poll
+        this.storage.setKv("poll_cursor_iso", startIso);
+      }
     }
 
     const atAllMessages = limited.filter((m) => m.triggerReason === "at_all");

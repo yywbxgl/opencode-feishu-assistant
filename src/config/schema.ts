@@ -51,6 +51,8 @@ export const InboxModuleSchema = z.object({
   enabled: z.boolean().default(true),
   pollIntervalSeconds: z.number().int().min(15).max(3600).default(60),
   lookbackMinutes: z.number().int().min(1).max(10080).default(5),
+  /** Safety lookback overlap subtracted from saved poll cursor to cover Feishu search indexing lag */
+  cursorOverlapSeconds: z.number().int().min(0).max(1800).default(180),
   includeP2p: z.boolean().default(true),
   includeAtMe: z.boolean().default(true),
   includeAtAll: z.boolean().default(true),

@@ -239,4 +239,169 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(calls.some((a) => a.includes("+messages-reply") && a.includes("--as") && a.includes("user"))).toBe(true);
     expect(calls.some((a) => a.includes("/open-apis/interactive/v1/card/update"))).toBe(true);
   });
+
+  it("applies cursorOverlapSeconds lookback to catch search-index delayed messages without duplicates", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-overlap-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const savedCursor = "2026-12-26T17:46:18.000Z";
+    storage.setKv("poll_cursor_iso", savedCursor);
+
+    const observedStartArgs: string[] = [];
+    let pollRound = 0;
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search")) {
+        const startIdx = args.indexOf("--start");
+        if (startIdx >= 0 && args[startIdx + 1]) {
+          observedStartArgs.push(args[startIdx + 1]!);
+        }
+        if (args.includes("p2p")) {
+          // Simulate Feishu search index lag: message created at 17:46:16 becomes searchable on round 1
+          const messages = [
+            {
+              message_id: "om_delayed_1",
+              chat_id: "oc_ext_1",
+              chat_type: "p2p",
+              sender: { id: "ou_ext", name: "External", sender_type: "user" },
+              create_time: "2026-12-26T17:46:16.031Z",
+              content: "在么？",
+            },
+          ];
+          return {
+            code: 0,
+            stdout: JSON.stringify({ ok: true, data: { messages } }),
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
+      }
+      if (args.includes("+messages-read-status")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: { items: [{ message_id: "om_delayed_1", is_read: false }] },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+chat-messages-list")) {
+        return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+
+    pollRound += 1;
+    const first = await inbox.pollInbox({ advanceCursor: true });
+    expect(pollRound).toBe(1);
+    // Default cursorOverlapSeconds is 180s -> 17:46:18Z - 180s = 17:43:18Z
+    expect(first.cursorUsed).toBe("2026-12-26T17:43:18.000Z");
+    expect(first.directMessages.map((m) => m.messageId)).toEqual(["om_delayed_1"]);
+    expect(observedStartArgs.length).toBeGreaterThanOrEqual(2);
+
+    // Next poll still overlaps the same window, but processed_messages deduplicates it cleanly
+    const second = await inbox.pollInbox({ advanceCursor: true });
+    expect(second.directMessages).toHaveLength(0);
+    expect(second.skippedCounts.duplicate).toBe(1);
+  });
+
+  it("keeps poll cursor behind remaining backlog when truncated by maxMessagesPerPoll", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-backlog-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    cfgStore.update((cfg) => {
+      cfg.modules.inbox.maxMessagesPerPoll = 1;
+      cfg.modules.inbox.skipReadByMe = false;
+      cfg.modules.inbox.skipRepliedByMe = false;
+    });
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const originalCursor = "2026-12-26T17:00:00.000Z";
+    storage.setKv("poll_cursor_iso", originalCursor);
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search") && args.includes("p2p")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_backlog_1",
+                  chat_id: "oc_1",
+                  chat_type: "p2p",
+                  sender: { id: "ou_a", name: "Alice", sender_type: "user" },
+                  create_time: "2026-12-26T17:01:00.000Z",
+                  content: "msg 1",
+                },
+                {
+                  message_id: "om_backlog_2",
+                  chat_id: "oc_1",
+                  chat_type: "p2p",
+                  sender: { id: "ou_a", name: "Alice", sender_type: "user" },
+                  create_time: "2026-12-26T17:02:00.000Z",
+                  content: "msg 2",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+
+    const round1 = await inbox.pollInbox({ advanceCursor: true });
+    expect(round1.directMessages.map((m) => m.messageId)).toEqual(["om_backlog_1"]);
+    // Cursor must not advance past backlog while om_backlog_2 is still pending
+    expect(storage.getKv("poll_cursor_iso")).toBe(originalCursor);
+
+    const round2 = await inbox.pollInbox({ advanceCursor: true });
+    expect(round2.directMessages.map((m) => m.messageId)).toEqual(["om_backlog_2"]);
+    expect(storage.getKv("poll_cursor_iso")).not.toBe(originalCursor);
+  });
 });
