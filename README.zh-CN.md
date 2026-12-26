@@ -11,21 +11,11 @@
 *收件箱自动草拟回复（确认后再发） · 标签驱动群聊记忆 · 每日项目与个人晚报 · 自动学习你的说话风格*
 
 <p>
-  <a href="https://www.npmjs.com/package/opencode-feishu-assistant">
-    <img src="https://img.shields.io/npm/v/opencode-feishu-assistant?color=369eff&label=npm&labelColor=111827&logo=npm&style=flat-square" alt="npm version" />
-  </a>
-  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/actions/workflows/ci-publish.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/yywbxgl/opencode-feishu-assistant/ci-publish.yml?branch=main&label=CI&labelColor=111827&logo=githubactions&logoColor=white&style=flat-square" alt="CI Status" />
-  </a>
-  <a href="https://github.com/yywbxgl/opencode-feishu-assistant">
-    <img src="https://img.shields.io/badge/OpenCode-Plugin-7c3aed?labelColor=111827&style=flat-square" alt="OpenCode Plugin" />
-  </a>
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/github/license/yywbxgl/opencode-feishu-assistant?color=f59e0b&labelColor=111827&style=flat-square" alt="MIT License" />
-  </a>
-  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/stargazers">
-    <img src="https://img.shields.io/github/stars/yywbxgl/opencode-feishu-assistant?color=ffcb47&labelColor=111827&logo=github&style=flat-square" alt="GitHub Stars" />
-  </a>
+  <a href="https://www.npmjs.com/package/opencode-feishu-assistant"><img src="https://img.shields.io/npm/v/opencode-feishu-assistant?color=369eff&label=npm&labelColor=111827&logo=npm&style=flat-square" alt="npm version" /></a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/actions/workflows/ci-publish.yml"><img src="https://img.shields.io/github/actions/workflow/status/yywbxgl/opencode-feishu-assistant/ci-publish.yml?branch=main&label=CI&labelColor=111827&logo=githubactions&logoColor=white&style=flat-square" alt="CI Status" /></a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant"><img src="https://img.shields.io/badge/OpenCode-Plugin-7c3aed?labelColor=111827&style=flat-square" alt="OpenCode Plugin" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-f59e0b?labelColor=111827&style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/yywbxgl/opencode-feishu-assistant/stargazers"><img src="https://img.shields.io/github/stars/yywbxgl/opencode-feishu-assistant?color=ffcb47&labelColor=111827&logo=github&style=flat-square" alt="GitHub Stars" /></a>
 </p>
 
 <p>
