@@ -1,6 +1,6 @@
 {
   "name": "opencode-feishu-assistant",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "OpenCode V2 personal Feishu assistant plugin: inbox triage with Card 2.0 approval, tiered group archive (FTS5), dual-track daily digest (project briefs + personal recap), and style evolution.",
   "type": "module",
   "main": "./dist/index.js",
