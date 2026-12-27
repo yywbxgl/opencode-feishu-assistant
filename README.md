@@ -49,8 +49,14 @@ Stay focused in your code while OpenCode watches your Feishu / Lark inbox, digs 
 - ✨ **Learns Your Writing Style Over Time**
   Each week, reviews your real replies and how you edited its drafts, then sends a checklist card in Feishu. Keep the suggestions you like, uncheck the rest, and apply in one click.
 
-- ⚡ **Zero Hassle, Cross-Platform**
-  Runs directly inside OpenCode on macOS, Linux, and Windows. Pure TypeScript with no native build tools needed — install in one command and configure through an interactive wizard.
+- ⚡ **3-Tier Cognition & OpenCode Mobile Push**
+  Uses OpenCode V2's native stateless generation (`experimental.generate`) for fast, session-free daily digests, style reviews, and simple inbox replies — only spawning full research sessions for complex technical investigations, paired with native **OpenCode Mobile App push notifications**.
+
+- 💬 **Bidirectional Owner-Only Bot DM**
+  Chat directly with your Feishu Bot from your phone to run quick commands (`help`, `status`, `drafts`, `triage`, `digest`, `style`), reply to any approval card to rewrite a draft on the spot, query local group memory, or escalate deep research straight to OpenCode. Strictly fail-closed to your own `open_id` in P2P DMs.
+
+- 📝 **Markdown-First Local Memory**
+  Human-editable `STYLE.md` and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — cross-platform pure TypeScript with zero native build tools.
 
 ---
 

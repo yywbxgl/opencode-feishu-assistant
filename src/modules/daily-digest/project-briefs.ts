@@ -60,19 +60,21 @@ export const ProjectBriefPayloadSchema = z.object({
 
 export type ProjectBriefPayload = z.infer<typeof ProjectBriefPayloadSchema>;
 
-export interface ProjectBriefPatch {
-  summary?: string;
-  upsertBackgroundDocs?: Array<z.infer<typeof NamedLinkSchema>>;
-  currentBaseline?: string;
-  myFollowups?: string[];
-  activeWorkstreams?: Array<z.infer<typeof WorkstreamSchema>>;
-  openRisksBlockers?: Array<z.infer<typeof RiskSchema>>;
-  addRecentUpdates?: Array<z.infer<typeof TimelineEntrySchema>>;
-  upsertDecisions?: Array<z.infer<typeof DecisionSchema>>;
-  upsertLinks?: Array<z.infer<typeof NamedLinkSchema>>;
-  upsertMilestones?: Array<z.infer<typeof MilestoneSchema>>;
-  upsertContacts?: Array<z.infer<typeof ContactSchema>>;
-}
+export const ProjectBriefPatchSchema = z.object({
+  summary: z.string().optional(),
+  upsertBackgroundDocs: z.array(NamedLinkSchema).optional(),
+  currentBaseline: z.string().optional(),
+  myFollowups: z.array(z.string()).optional(),
+  activeWorkstreams: z.array(WorkstreamSchema).optional(),
+  openRisksBlockers: z.array(RiskSchema).optional(),
+  addRecentUpdates: z.array(TimelineEntrySchema).optional(),
+  upsertDecisions: z.array(DecisionSchema).optional(),
+  upsertLinks: z.array(NamedLinkSchema).optional(),
+  upsertMilestones: z.array(MilestoneSchema).optional(),
+  upsertContacts: z.array(ContactSchema).optional(),
+});
+
+export type ProjectBriefPatch = z.infer<typeof ProjectBriefPatchSchema>;
 
 function upsertByKey<T>(existing: T[], incoming: T[], keyFn: (item: T) => string): T[] {
   const map = new Map<string, T>();

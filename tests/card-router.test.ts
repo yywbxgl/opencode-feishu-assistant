@@ -37,6 +37,18 @@ describe("CardActionRouter", () => {
 
     expect(res).toEqual({ ok: false, ignored: true, reason: "unauthorized_operator" });
     expect(handler).not.toHaveBeenCalled();
+
+    // Also fail-closed when router has no owner identity initialized or operator_id is missing
+    const { storage, lark } = makeRouter();
+    const uninitRouter = new CardActionRouter(storage, lark);
+    uninitRouter.registerAction("draft:send", handler);
+    const resUninit = await uninitRouter.handleRawEvent({
+      event_id: "evt_uninit",
+      operator_id: "ou_owner",
+      action_value: JSON.stringify({ action: "draft:send", draft_id: "drf_1" }),
+    });
+    expect(resUninit).toEqual({ ok: false, ignored: true, reason: "unauthorized_operator" });
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("deduplicates callbacks by event_id and routes to domain handlers with card UI update", async () => {

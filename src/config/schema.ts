@@ -143,6 +143,17 @@ export const StyleReviewModuleSchema = z.object({
   minEffectiveMessages: z.number().int().min(1).max(100).default(5),
 });
 
+export const BotChatModuleSchema = z.object({
+  /** Enable bidirectional owner-only Feishu Bot DM listener (im.message.receive_v1) */
+  enabled: z.boolean().default(true),
+  /** Allow escalating complex Bot DM questions to a full L2 OpenCode research session */
+  allowDeepResearch: z.boolean().default(true),
+  /** Max local archive search hits injected into L1 Bot DM Q&A context */
+  maxArchiveHits: z.number().int().min(1).max(30).default(10),
+});
+
+export type BotChatModuleConfig = z.infer<typeof BotChatModuleSchema>;
+
 export const KnowledgeSourcesSchema = z.object({
   autoResearchEnabled: z.boolean().default(true),
   maxConcurrentSubagents: z.number().int().min(1).max(10).default(3),
@@ -194,12 +205,34 @@ export const LarkConfigSchema = z.object({
   retryTransientTimeouts: z.boolean().default(true),
 });
 
+export const MobilePushConfigSchema = z.object({
+  /** Send native push notifications to the OpenCode Mobile App */
+  enabled: z.boolean().default(true),
+  /** Push to phone when an L2 deep-research triage session is spawned */
+  notifyOnDeepTriage: z.boolean().default(true),
+  /** Push high-attention alert to phone when a background session waits for permission */
+  notifyOnPermissionAsk: z.boolean().default(true),
+});
+
+export type MobilePushConfig = z.infer<typeof MobilePushConfigSchema>;
+
 export const RuntimeConfigSchema = z.object({
-  /** Optional directory where background triage sessions are created; defaults to plugin location */
+  /** Optional directory where background L2 sessions are created; defaults to plugin location */
   sessionDirectory: z.string().optional(),
-  /** Optional model override written as "providerID/modelID" or "providerID/modelID#variant" */
+  /** Optional model override for heavy L2 sessions, written as "providerID/modelID" or "providerID/modelID#variant" */
   model: z.string().optional(),
-  /** Whether to auto-start background scheduler & card listener on plugin load */
+  /** Optional faster model override for L1 stateless generation (digest, style, quick triage) */
+  fastModel: z.string().optional(),
+  /**
+   * Cognitive execution strategy:
+   * - "auto" (default): L1 stateless generation for digest/style/quick triage + L2 sessions only for deep research
+   * - "session": legacy mode that always spawns full OpenCode sessions
+   */
+  cognitionMode: z.enum(["auto", "session"]).default("auto"),
+  /** Use L1 pre-triage to skip pure acks, fast-draft simple replies, and only escalate complex lookups to L2 */
+  smartInboxRouting: z.boolean().default(true),
+  mobilePush: MobilePushConfigSchema.default(() => MobilePushConfigSchema.parse({})),
+  /** Whether to auto-start background scheduler & event listeners on plugin load */
   autoStart: z.boolean().default(true),
 });
 
@@ -212,12 +245,14 @@ export const AssistantConfigSchema = z.object({
       archive: ArchiveModuleSchema.default(() => ArchiveModuleSchema.parse({})),
       dailyDigest: DailyDigestModuleSchema.default(() => DailyDigestModuleSchema.parse({})),
       styleReview: StyleReviewModuleSchema.default(() => StyleReviewModuleSchema.parse({})),
+      botChat: BotChatModuleSchema.default(() => BotChatModuleSchema.parse({})),
     })
     .default(() => ({
       inbox: InboxModuleSchema.parse({}),
       archive: ArchiveModuleSchema.parse({}),
       dailyDigest: DailyDigestModuleSchema.parse({}),
       styleReview: StyleReviewModuleSchema.parse({}),
+      botChat: BotChatModuleSchema.parse({}),
     })),
   knowledgeSources: KnowledgeSourcesSchema.default(() => KnowledgeSourcesSchema.parse({})),
   styleProfile: StyleProfileSchema.default(() => StyleProfileSchema.parse({})),

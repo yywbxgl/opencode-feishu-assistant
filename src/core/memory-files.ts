@@ -1,0 +1,287 @@
+import fs from "node:fs";
+import path from "node:path";
+import { StyleProfileSchema, type StyleProfile } from "../config/schema.js";
+import type { AssistantPaths } from "../config/store.js";
+
+function atomicWriteUtf8(filePath: string, content: string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+function sanitizeProjectFileName(project: string): string {
+  const cleaned = project
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .replace(/\s+/g, "_");
+  return cleaned || "project";
+}
+
+function escapePipe(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
+function unescapePipe(value: string): string {
+  return value.replace(/\\\|/g, "|").trim();
+}
+
+/**
+ * Render `StyleProfile` into a clean, human-editable Markdown file (`STYLE.md`).
+ * Both humans and LLMs can read/edit this file directly; changes round-trip cleanly.
+ */
+export function renderStyleMarkdown(profile: StyleProfile): string {
+  const normalized = StyleProfileSchema.parse(profile);
+  const lines: string[] = [
+    "# 个人飞书回复风格配置 (STYLE.md)",
+    "",
+    "> 本文件可直接手动编辑，也会在你点击飞书「风格自进化提案卡」采纳按钮后自动同步更新。",
+    "",
+    "## 基本设置",
+    `- **ownerName**: ${normalized.ownerName}`,
+    `- **language**: ${normalized.language}`,
+    `- **maxReplySentences**: ${normalized.maxReplySentences}`,
+    `- **signOff**: ${normalized.signOff}`,
+    "",
+    "## 沟通基调 (Tone)",
+    normalized.tone,
+    "",
+    "## 回复与过滤规则 (Reply Rules)",
+  ];
+
+  if (normalized.replyRules.length === 0) {
+    lines.push("- （暂无自定义规则）");
+  } else {
+    for (const rule of normalized.replyRules) {
+      lines.push(`- ${rule.replace(/\r?\n/g, " ").trim()}`);
+    }
+  }
+
+  lines.push("", "## 专业术语与缩写表 (Glossary)");
+  const glossaryEntries = Object.entries(normalized.glossary).sort(([a], [b]) => a.localeCompare(b));
+  if (glossaryEntries.length === 0) {
+    lines.push("- （暂无术语条目）");
+  } else {
+    lines.push("| 术语 / 缩写 | 含义 / 规范用法 |", "| :--- | :--- |");
+    for (const [k, v] of glossaryEntries) {
+      lines.push(`| ${escapePipe(k)} | ${escapePipe(v)} |`);
+    }
+  }
+
+  lines.push("", "## 联系人与群沟通偏好 (Contact Preferences)");
+  const contactEntries = Object.entries(normalized.contactPreferences).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  if (contactEntries.length === 0) {
+    lines.push("- （暂无联系人偏好）");
+  } else {
+    lines.push("| 联系人 / 群 | 偏好说明 |", "| :--- | :--- |");
+    for (const [k, v] of contactEntries) {
+      lines.push(`| ${escapePipe(k)} | ${escapePipe(v)} |`);
+    }
+  }
+
+  lines.push("");
+  return lines.join("\n");
+}
+
+function parseBulletOrTableMap(sectionLines: string[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const rawLine of sectionLines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("<!--") || line.includes("暂无")) continue;
+    if (line.startsWith("|")) {
+      // Markdown table row
+      const cells = line
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split(/(?<!\\)\|/)
+        .map((c) => unescapePipe(c));
+      if (cells.length < 2) continue;
+      const [key, val] = cells;
+      if (!key || /^:?-+:?$/.test(key) || key === "术语 / 缩写" || key === "联系人 / 群") {
+        continue;
+      }
+      if (val !== undefined) {
+        result[key] = val;
+      }
+      continue;
+    }
+    const bulletMatch = line.match(/^[-*]\s+(?:\*\*)?([^:*]+?)(?:\*\*)?\s*[:：]\s*(.+)$/);
+    if (bulletMatch) {
+      const key = bulletMatch[1]!.trim();
+      const val = bulletMatch[2]!.trim();
+      if (key && val) result[key] = val;
+    }
+  }
+  return result;
+}
+
+/**
+ * Parse a human-edited `STYLE.md` back into a validated `StyleProfile`.
+ * Missing fields gracefully fall back to `fallback` (or schema defaults).
+ */
+export function parseStyleMarkdown(markdown: string, fallback?: StyleProfile): StyleProfile {
+  const base = StyleProfileSchema.parse(fallback ?? {});
+  const sections = new Map<string, string[]>();
+  let currentHeading = "";
+
+  for (const line of markdown.split(/\r?\n/)) {
+    const h2 = line.match(/^##\s+(.+?)\s*$/);
+    if (h2) {
+      currentHeading = h2[1]!.trim().toLowerCase();
+      if (!sections.has(currentHeading)) sections.set(currentHeading, []);
+      continue;
+    }
+    if (currentHeading) {
+      sections.get(currentHeading)!.push(line);
+    }
+  }
+
+  const findSection = (keywords: string[]): string[] | undefined => {
+    for (const [heading, lines] of sections.entries()) {
+      if (keywords.some((kw) => heading.includes(kw))) return lines;
+    }
+    return undefined;
+  };
+
+  let ownerName = base.ownerName;
+  let language = base.language;
+  let maxReplySentences = base.maxReplySentences;
+  let signOff = base.signOff;
+
+  const basicLines = findSection(["基本设置", "basic", "meta"]);
+  if (basicLines) {
+    for (const rawLine of basicLines) {
+      const m = rawLine.trim().match(/^[-*]\s+(?:\*\*)?([a-zA-Z0-9_]+)(?:\*\*)?\s*[:：]\s*(.*)$/);
+      if (!m) continue;
+      const key = m[1]!.trim();
+      const val = m[2]!.trim();
+      if (key === "ownerName") ownerName = val;
+      else if (key === "language" && val) language = val;
+      else if (key === "signOff") signOff = val;
+      else if (key === "maxReplySentences") {
+        const parsed = Number.parseInt(val, 10);
+        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) {
+          maxReplySentences = parsed;
+        }
+      }
+    }
+  }
+
+  let tone = base.tone;
+  const toneLines = findSection(["沟通基调", "tone"]);
+  if (toneLines) {
+    const joined = toneLines
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith(">"))
+      .join(" ")
+      .trim();
+    if (joined) tone = joined;
+  }
+
+  let replyRules = base.replyRules;
+  const rulesLines = findSection(["回复与过滤规则", "reply rules", "rules"]);
+  if (rulesLines) {
+    const parsedRules: string[] = [];
+    for (const rawLine of rulesLines) {
+      const line = rawLine.trim();
+      const m = line.match(/^[-*]\s+(.+)$/);
+      if (!m) continue;
+      const text = m[1]!.trim();
+      if (!text || text.includes("暂无自定义规则")) continue;
+      parsedRules.push(text);
+    }
+    replyRules = parsedRules;
+  }
+
+  const glossaryLines = findSection(["术语", "glossary"]);
+  const glossary = glossaryLines ? parseBulletOrTableMap(glossaryLines) : base.glossary;
+
+  const contactLines = findSection(["联系人", "contact"]);
+  const contactPreferences = contactLines
+    ? parseBulletOrTableMap(contactLines)
+    : base.contactPreferences;
+
+  return StyleProfileSchema.parse({
+    ownerName,
+    language,
+    tone,
+    maxReplySentences,
+    replyRules,
+    glossary,
+    contactPreferences,
+    signOff,
+  });
+}
+
+export class MemoryFiles {
+  readonly paths: AssistantPaths;
+
+  constructor(paths: AssistantPaths) {
+    this.paths = paths;
+  }
+
+  /**
+   * Load `StyleProfile` with `STYLE.md` as human-editable source of truth.
+   * If `STYLE.md` does not exist yet, auto-bootstraps it from `fallback` (from `config.json`).
+   */
+  loadStyleProfile(fallback: StyleProfile, opts?: { bootstrapIfMissing?: boolean }): StyleProfile {
+    if (fs.existsSync(this.paths.stylePath)) {
+      try {
+        const md = fs.readFileSync(this.paths.stylePath, "utf8");
+        return parseStyleMarkdown(md, fallback);
+      } catch {
+        return StyleProfileSchema.parse(fallback);
+      }
+    }
+    const normalized = StyleProfileSchema.parse(fallback);
+    if (opts?.bootstrapIfMissing !== false) {
+      try {
+        this.saveStyleProfile(normalized);
+      } catch {
+        // Non-fatal if directory is read-only
+      }
+    }
+    return normalized;
+  }
+
+  saveStyleProfile(profile: StyleProfile): string {
+    const md = renderStyleMarkdown(profile);
+    atomicWriteUtf8(this.paths.stylePath, md);
+    return this.paths.stylePath;
+  }
+
+  readStyleMarkdown(fallback: StyleProfile): string {
+    if (!fs.existsSync(this.paths.stylePath)) {
+      const normalized = StyleProfileSchema.parse(fallback);
+      try {
+        this.saveStyleProfile(normalized);
+      } catch {
+        return renderStyleMarkdown(normalized);
+      }
+    }
+    return fs.readFileSync(this.paths.stylePath, "utf8");
+  }
+
+  writeProjectBriefMarkdown(project: string, markdown: string): string {
+    const filePath = path.join(this.paths.projectsDir, `${sanitizeProjectFileName(project)}.md`);
+    atomicWriteUtf8(filePath, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
+    return filePath;
+  }
+
+  writeProjectIndexMarkdown(markdown: string): string {
+    const filePath = path.join(this.paths.projectsDir, "INDEX.md");
+    atomicWriteUtf8(filePath, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
+    return filePath;
+  }
+
+  listProjectMarkdownFiles(): string[] {
+    if (!fs.existsSync(this.paths.projectsDir)) return [];
+    return fs
+      .readdirSync(this.paths.projectsDir)
+      .filter((name) => name.endsWith(".md") && name !== "INDEX.md")
+      .sort()
+      .map((name) => path.join(this.paths.projectsDir, name));
+  }
+}

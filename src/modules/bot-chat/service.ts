@@ -1,0 +1,356 @@
+import { z } from "zod";
+import type { ConfigStore } from "../../config/store.js";
+import type {
+  BotIncomingMessageEvent,
+  BotMessageHandleResult,
+  BotMessageRouter,
+} from "../../core/bot-router.js";
+import type { CognitiveRuntime } from "../../core/cognition.js";
+import type { LarkCliClient } from "../../core/lark-client.js";
+import { createLogger, type Logger } from "../../core/logger.js";
+import { MemoryFiles } from "../../core/memory-files.js";
+import type { AssistantStorage } from "../../core/storage.js";
+import type { ArchiveService } from "../archive/service.js";
+import type { DailyDigestService } from "../daily-digest/service.js";
+import type { InboxService } from "../inbox/service.js";
+import type { StyleReviewService } from "../style-review/service.js";
+
+const BotChatRouteSchema = z.object({
+  action: z.enum(["answer", "rewrite_draft", "deep_research"]),
+  reply: z.string().default(""),
+  rewriteInstruction: z.string().default(""),
+  researchGoal: z.string().default(""),
+});
+
+export interface BotChatJobRunner {
+  runJob(jobId: "inbox-poll" | "archive-sync" | "daily-digest" | "style-review", arg?: string): Promise<string>;
+  getStatusSummary(): Promise<string>;
+}
+
+function extractSearchQuery(text: string): string {
+  const cleaned = text
+    .replace(/^(请问|帮我查一下|帮我查下|帮我查|查一下|查下|查|搜一下|搜下|搜索|看看|问下|问一下)\s*/i, "")
+    .replace(/[？?！!。，,]+$/g, "")
+    .trim();
+  return cleaned.slice(0, 80);
+}
+
+function isExplicitRewriteCue(text: string): boolean {
+  return /^(重写|改写|修改草稿|改一下草稿|改下草稿|把刚才.*(草稿|回复)|刚才那条.*(改|重写|语气))/i.test(
+    text.trim(),
+  );
+}
+
+export class BotChatService {
+  private readonly storage: AssistantStorage;
+  private readonly lark: LarkCliClient;
+  private readonly configStore: ConfigStore;
+  private readonly memoryFiles: MemoryFiles;
+  private readonly archive: ArchiveService;
+  private readonly inbox: InboxService;
+  private readonly dailyDigest: DailyDigestService;
+  private readonly styleReview: StyleReviewService;
+  private readonly logger: Logger;
+  private cognitionGetter: (() => CognitiveRuntime | null) | null = null;
+  private jobRunner: BotChatJobRunner | null = null;
+
+  constructor(params: {
+    storage: AssistantStorage;
+    lark: LarkCliClient;
+    configStore: ConfigStore;
+    memoryFiles?: MemoryFiles;
+    archive: ArchiveService;
+    inbox: InboxService;
+    dailyDigest: DailyDigestService;
+    styleReview: StyleReviewService;
+    logger?: Logger;
+  }) {
+    this.storage = params.storage;
+    this.lark = params.lark;
+    this.configStore = params.configStore;
+    this.memoryFiles = params.memoryFiles ?? new MemoryFiles(params.configStore.paths);
+    this.archive = params.archive;
+    this.inbox = params.inbox;
+    this.dailyDigest = params.dailyDigest;
+    this.styleReview = params.styleReview;
+    this.logger = params.logger ?? createLogger("bot-chat");
+  }
+
+  attachRuntime(params: {
+    getCognition: () => CognitiveRuntime | null;
+    jobRunner: BotChatJobRunner;
+  }): void {
+    this.cognitionGetter = params.getCognition;
+    this.jobRunner = params.jobRunner;
+  }
+
+  registerHandler(botRouter: BotMessageRouter): void {
+    botRouter.setHandler((event) => this.handleOwnerMessage(event));
+  }
+
+  private async replyToOwner(text: string, idempotencyKey?: string): Promise<void> {
+    const identity = await this.lark.getSelfIdentity();
+    if (!identity.botAvailable) return;
+    await this.lark.sendTextAsBot({
+      userId: identity.openId,
+      text: text.trim().slice(0, 3800),
+      idempotencyKey,
+    });
+  }
+
+  async handleOwnerMessage(event: BotIncomingMessageEvent): Promise<BotMessageHandleResult> {
+    const text = event.content.trim();
+    if (!text) return { ok: true, ignored: true, reason: "empty_text" };
+
+    const replyKey = event.messageId ? `bot-reply-${event.messageId}` : undefined;
+
+    // 1. Fast 0-Token commands
+    if (/^(help|帮助|\?|？)$/i.test(text)) {
+      const help = [
+        "【飞书个人助理快捷指令】",
+        "- 状态 / status：查看运行状态与待处理草稿",
+        "- 草稿 / drafts：列出待审批回复草稿",
+        "- 巡检 / triage：立即巡检一次收件箱",
+        "- 晚报 [YYYY-MM-DD] / digest：立即生成每日双轨晚报",
+        "- 风格 / style：立即运行回复风格复盘",
+        "- 回复任意待审批卡片（或说“把刚才的草稿改委婉一点”）：直接重写并推送新审批卡",
+        "- 直接发自然语言问题：检索本地项目群记忆 / 活文档，复杂问题自动转交 OpenCode 深度调研并推送到手机 App",
+      ].join("\n");
+      await this.replyToOwner(help, replyKey);
+      return { ok: true, replyText: help };
+    }
+
+    if (/^(status|状态)$/i.test(text)) {
+      const summary = this.jobRunner
+        ? await this.jobRunner.getStatusSummary()
+        : "状态查询器尚未就绪。";
+      await this.replyToOwner(summary, replyKey);
+      return { ok: true, replyText: summary };
+    }
+
+    if (/^(drafts|草稿)$/i.test(text)) {
+      const { drafts: pending } = this.storage.listDrafts({ status: "pending", limit: 10 });
+      const msg =
+        pending.length === 0
+          ? "当前没有待审批的回复草稿。"
+          : [
+              `当前共有 ${pending.length} 条待审批草稿：`,
+              ...pending.map(
+                (d, idx) =>
+                  `${idx + 1}. [${d.draftId}] ${d.senderName}（${d.chatName}）：${d.replyText.slice(0, 60)}`,
+              ),
+            ].join("\n");
+      await this.replyToOwner(msg, replyKey);
+      return { ok: true, replyText: msg };
+    }
+
+    if (/^(triage|巡检)$/i.test(text)) {
+      const out = this.jobRunner ? await this.jobRunner.runJob("inbox-poll") : "调度器未就绪";
+      const msg = `收件箱巡检完成：${out}`;
+      await this.replyToOwner(msg, replyKey);
+      return { ok: true, replyText: msg };
+    }
+
+    const digestMatch = text.match(/^(?:digest|晚报)(?:\s+(\d{4}-\d{2}-\d{2}))?$/i);
+    if (digestMatch) {
+      const dateLabel = digestMatch[1];
+      const out = this.jobRunner
+        ? await this.jobRunner.runJob("daily-digest", dateLabel)
+        : "调度器未就绪";
+      const msg = `每日晚报执行完成：${out}`;
+      await this.replyToOwner(msg, replyKey);
+      return { ok: true, replyText: msg };
+    }
+
+    if (/^(style|风格|风格复盘)$/i.test(text)) {
+      const out = this.jobRunner ? await this.jobRunner.runJob("style-review") : "调度器未就绪";
+      const msg = `风格复盘完成：${out}`;
+      await this.replyToOwner(msg, replyKey);
+      return { ok: true, replyText: msg };
+    }
+
+    const cognition = this.cognitionGetter?.() ?? null;
+    if (!cognition) {
+      const msg = "OpenCode 认知引擎尚未就绪，请稍后再试。";
+      await this.replyToOwner(msg, replyKey);
+      return { ok: false, replyText: msg };
+    }
+
+    // 2. Direct reply to a pending draft card -> instant draft rewrite
+    if (event.replyTo) {
+      const linkedDraft = this.storage.getDraftByNotifyMessageId(event.replyTo);
+      if (linkedDraft && linkedDraft.status === "pending") {
+        const res = await this.inbox.rewriteDraftWithInstruction({
+          draftId: linkedDraft.draftId,
+          instruction: text,
+          cognition,
+        });
+        await this.replyToOwner(res.message, replyKey);
+        return { ok: res.ok, replyText: res.message };
+      }
+    }
+
+    // 3. Explicit rewrite cue referencing latest pending draft
+    if (isExplicitRewriteCue(text)) {
+      const res = await this.inbox.rewriteDraftWithInstruction({
+        instruction: text,
+        cognition,
+      });
+      await this.replyToOwner(res.message, replyKey);
+      return { ok: res.ok, replyText: res.message };
+    }
+
+    // 4. Natural-language L1 memory Q&A / routing (with optional L2 deep research escalation)
+    const config = this.configStore.load();
+    const botCfg = config.modules.botChat;
+
+    if (cognition.hasStatelessGeneration()) {
+      const query = extractSearchQuery(text);
+      const archiveHits = query
+        ? this.archive.searchProjectChat({
+            query,
+            limit: botCfg.maxArchiveHits,
+            includeNoise: false,
+          })
+        : [];
+      const projectBriefs = this.storage.listProjectBriefs().map((b) => ({
+        project: b.project,
+        title: b.title,
+        updatedAt: b.updatedAt,
+        payload: b.payloadJson.slice(0, 1200),
+      }));
+      const pendingDrafts = this.storage.listDrafts({ status: "pending", limit: 3 }).drafts.map((d) => ({
+        draftId: d.draftId,
+        senderName: d.senderName,
+        chatName: d.chatName,
+        replyText: d.replyText,
+      }));
+      const styleMd = this.memoryFiles.readStyleMarkdown(config.styleProfile);
+
+      const prompt = [
+        "你是用户的私人飞书助理（运行在用户本人的 OpenCode 上）。用户刚在飞书机器人私聊里给你发来一条消息。",
+        "请判断最合适的处理方式：",
+        '- "answer": 根据下方已检索到的本地项目群记录、项目活文档、个人风格配置即可直接给出准确简明的中文回答。',
+        '- "rewrite_draft": 用户实际是在要求修改当前某条待审批回复草稿。',
+        '- "deep_research": 需要读取本地代码仓库、执行命令、或调用 Gerrit / Jira / Confluence / Klocwork / 外部飞书文档才能准确回答。',
+        "",
+        "安全约束：禁止编造不存在的聊天记录或代码结论；若本地记忆不足以回答且属于研发查证问题，请选 deep_research。",
+        "",
+        `用户消息：${text}`,
+        "",
+        `待审批草稿：${JSON.stringify(pendingDrafts)}`,
+        `本地群聊归档命中（${archiveHits.length}条）：${JSON.stringify(
+          archiveHits.map((m) => ({
+            time: m.createTime,
+            project: m.project,
+            chat: m.chatName,
+            sender: m.senderName,
+            content: m.content,
+          })),
+        )}`,
+        `本地项目活文档摘要：${JSON.stringify(projectBriefs)}`,
+        `当前 STYLE.md 节选：${styleMd.slice(0, 1000)}`,
+        "",
+        '输出 JSON：{ "action": "answer"|"rewrite_draft"|"deep_research", "reply": "action=answer时的直接中文回复", "rewriteInstruction": "action=rewrite_draft时的改写指令", "researchGoal": "action=deep_research时的调研目标" }',
+      ].join("\n");
+
+      const model = config.runtime.fastModel || config.runtime.model;
+      const routed = await cognition.generateStructured({
+        prompt,
+        schema: BotChatRouteSchema,
+        model,
+      });
+
+      if (routed.action === "rewrite_draft") {
+        const res = await this.inbox.rewriteDraftWithInstruction({
+          instruction: routed.rewriteInstruction || text,
+          cognition,
+        });
+        await this.replyToOwner(res.message, replyKey);
+        return { ok: res.ok, replyText: res.message };
+      }
+
+      if (routed.action === "answer" && routed.reply.trim()) {
+        await this.replyToOwner(routed.reply.trim(), replyKey);
+        return { ok: true, replyText: routed.reply.trim() };
+      }
+
+      if (!botCfg.allowDeepResearch) {
+        const msg =
+          routed.reply.trim() ||
+          "本地记忆中暂未找到足够信息，且当前配置已关闭机器人私聊自动升级 L2 深度调研。";
+        await this.replyToOwner(msg, replyKey);
+        return { ok: true, replyText: msg };
+      }
+
+      // Escalate to L2 OpenCode Session + push to OpenCode Mobile App + relay result back to Feishu Bot DM
+      const goal = routed.researchGoal.trim() || text;
+      return await this.escalateToDeepResearch(goal, replyKey, cognition);
+    }
+
+    // Fallback when stateless generation is unavailable
+    if (botCfg.allowDeepResearch) {
+      return await this.escalateToDeepResearch(text, replyKey, cognition);
+    }
+    const fallbackMsg = "当前运行环境暂不支持无状态问答。";
+    await this.replyToOwner(fallbackMsg, replyKey);
+    return { ok: false, replyText: fallbackMsg };
+  }
+
+  private async escalateToDeepResearch(
+    userPrompt: string,
+    replyKey: string | undefined,
+    cognition: CognitiveRuntime,
+  ): Promise<BotMessageHandleResult> {
+    const config = this.configStore.load();
+    const title = `[飞书对话调研] ${userPrompt.slice(0, 28)}`;
+    const shouldPushPhone = config.runtime.mobilePush.enabled;
+
+    const { sessionId } = await cognition.createAndPrompt({
+      title,
+      directory: config.runtime.sessionDirectory,
+      agent: "feishu-assistant",
+      taskType: "bot-chat",
+      model: config.runtime.model,
+      phonePush: shouldPushPhone
+        ? {
+            title,
+            body: `收到你在飞书机器人发起的深度调研请求，点此在 OpenCode App 查看实时过程`,
+            attention: false,
+          }
+        : undefined,
+      promptBuilder: () =>
+        [
+          "【来自主人飞书机器人私聊的深度调研请求】",
+          "请优先结合本地代码库、已装研发技能、以及 `feishu.search_project_chat` / `feishu.get_context` 等只读工具查证事实，最后给出简洁直接的中文结论。",
+          "严禁向任何第三方外部飞书会话发送消息。",
+          "",
+          `用户请求：${userPrompt}`,
+        ].join("\n"),
+    });
+
+    const ack = `已转交 OpenCode 深度调研（会话 ${sessionId}），你可在手机 OpenCode App 查看实时进度，完成后我也会把结论同步回这里。`;
+    await this.replyToOwner(ack, replyKey);
+
+    if (typeof cognition.waitForSessionResult === "function") {
+      void cognition
+        .waitForSessionResult(sessionId, { timeoutMs: 180_000 })
+        .then(async (res) => {
+          if (res.text) {
+            await this.replyToOwner(
+              `【深度调研结论 · ${sessionId}】\n${res.text}`,
+              `bot-research-done-${sessionId}`,
+            );
+          }
+        })
+        .catch((err) => {
+          this.logger.warn("Failed to relay deep research result back to Feishu Bot DM", {
+            sessionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }
+
+    return { ok: true, replyText: ack, sessionId };
+  }
+}

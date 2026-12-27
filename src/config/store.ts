@@ -11,6 +11,8 @@ export interface AssistantPaths {
   homeDir: string;
   configPath: string;
   dbPath: string;
+  stylePath: string;
+  projectsDir: string;
 }
 
 export function resolveHomeDir(overrideHomeDir?: string): string {
@@ -30,6 +32,8 @@ export function resolveAssistantPaths(overrideHomeDir?: string): AssistantPaths 
     homeDir,
     configPath: path.join(homeDir, "config.json"),
     dbPath: path.join(homeDir, "assistant.db"),
+    stylePath: path.join(homeDir, "STYLE.md"),
+    projectsDir: path.join(homeDir, "projects"),
   };
 }
 

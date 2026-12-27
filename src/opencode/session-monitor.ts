@@ -22,7 +22,7 @@ export interface MonitoredSessionEvent {
   readonly data?: Record<string, unknown>;
 }
 
-export type BackgroundTaskType = "triage" | "digest" | "style";
+export type BackgroundTaskType = "triage" | "digest" | "style" | "bot-chat";
 
 interface TrackedSession {
   sessionId: string;
@@ -38,6 +38,7 @@ const TASK_LABELS: Record<string, string> = {
   triage: "收件箱回复草拟",
   digest: "每日晚报生成",
   style: "回复风格自进化",
+  "bot-chat": "飞书机器人深度调研",
 };
 
 const DEFAULT_WATCHDOG_MS = 15 * 60 * 1000;
@@ -62,26 +63,47 @@ function formatErrorObject(raw: unknown): string {
   return parts.length > 0 ? parts.join(" · ") : "未知错误";
 }
 
+export interface MobilePushAdapter {
+  send(params: {
+    id: string;
+    sessionID: string;
+    title?: string;
+    body: string;
+    attention?: boolean;
+  }): Promise<void>;
+  clear(ids: string[]): Promise<void>;
+}
+
 /**
  * Tracks background OpenCode sessions spawned by the unified `feishu-assistant` agent
- * (`triage`, `digest`, `style`) and pushes immediate Feishu bot alerts when
- * a session fails, stalls on permissions, retries repeatedly, gets unexpectedly
- * interrupted, or exceeds its execution watchdog timeout.
+ * (`triage`, `digest`, `style`, `bot-chat`) and pushes immediate Feishu bot alerts +
+ * optional native OpenCode Mobile App push notifications when a session fails, stalls on
+ * permissions, retries repeatedly, gets unexpectedly interrupted, or exceeds watchdog timeout.
  */
 export class BackgroundSessionMonitor {
   private readonly lark: LarkCliClient;
   private readonly logger: Logger;
   private readonly tracked = new Map<string, TrackedSession>();
   private readonly watchdogOverrides: Record<string, number>;
+  private pushAdapter: MobilePushAdapter | null = null;
   private abortController: AbortController | null = null;
 
   constructor(
     lark: LarkCliClient,
-    opts?: { logger?: Logger; watchdogMs?: Record<string, number> },
+    opts?: {
+      logger?: Logger;
+      watchdogMs?: Record<string, number>;
+      pushAdapter?: MobilePushAdapter;
+    },
   ) {
     this.lark = lark;
     this.logger = opts?.logger ?? createLogger("session-monitor");
     this.watchdogOverrides = opts?.watchdogMs ?? {};
+    this.pushAdapter = opts?.pushAdapter ?? null;
+  }
+
+  setPushAdapter(adapter: MobilePushAdapter | null): void {
+    this.pushAdapter = adapter;
   }
 
   getTrackedCount(): number {
@@ -161,6 +183,10 @@ export class BackgroundSessionMonitor {
 
     if (event.type === "session.execution.succeeded") {
       this.clearSession(sessionId);
+      await this.pushAdapter?.clear([
+        `feishu-perm:${sessionId}`,
+        `feishu-session:${sessionId}`,
+      ]);
       return;
     }
 
@@ -178,6 +204,13 @@ export class BackgroundSessionMonitor {
         message: errText,
         detail: `任务「${entry.title}」（会话 ${sessionId}）执行出错，未能产出结果。`,
         cooldownMs: 0,
+      });
+      await this.pushAdapter?.send({
+        id: `feishu-fail:${sessionId}`,
+        sessionID: sessionId,
+        title: `${entry.label}执行失败`,
+        body: errText.slice(0, 180),
+        attention: true,
       });
       return;
     }
@@ -240,6 +273,13 @@ export class BackgroundSessionMonitor {
         detail: `任务「${entry.title}」（会话 ${sessionId}）当前已暂停，确认后会自动继续执行。`,
         dedupeKey: `session-perm:${sessionId}:${action}`,
         cooldownMs: 60 * 1000,
+      });
+      await this.pushAdapter?.send({
+        id: `feishu-perm:${sessionId}`,
+        sessionID: sessionId,
+        title: `${entry.label}等待权限确认`,
+        body: `${action}${resources ? `: ${resources}` : ""}`.slice(0, 180),
+        attention: true,
       });
     }
   }

@@ -933,4 +933,12 @@ export class LarkCliClient {
       windowsHide: true,
     });
   }
+
+  spawnBotMessageEventConsumer(): ChildProcessWithoutNullStreams {
+    const exe = this.resolveCli();
+    return spawn(exe, ["event", "consume", "im.message.receive_v1", "--as", "bot"], {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+  }
 }

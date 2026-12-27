@@ -63,7 +63,9 @@ export async function registerFeishuTools(
               }));
 
         return jsonContent({
-          styleProfile: config.styleProfile,
+          styleProfile: runtime.memoryFiles.loadStyleProfile(config.styleProfile),
+          styleMarkdownPath: runtime.configStore.paths.stylePath,
+          projectsDir: runtime.configStore.paths.projectsDir,
           knowledgeSources: config.knowledgeSources,
           projectBriefs: briefs,
           stats: runtime.storage.getSummaryStats(),
@@ -433,6 +435,19 @@ export async function registerFeishuTools(
               enabled: config.modules.styleReview.enabled,
               cron: config.modules.styleReview.cron,
             },
+            botChat: {
+              enabled: config.modules.botChat.enabled,
+              allowDeepResearch: config.modules.botChat.allowDeepResearch,
+              listener: runtime.botRouter.getStatus(),
+            },
+          },
+          runtime: {
+            cognitionMode: config.runtime.cognitionMode,
+            statelessReady: Boolean(runtime.getCognitiveRuntime()?.hasStatelessGeneration()),
+            smartInboxRouting: config.runtime.smartInboxRouting,
+            mobilePush: config.runtime.mobilePush,
+            model: config.runtime.model ?? "",
+            fastModel: config.runtime.fastModel ?? "",
           },
           security: config.security,
           jobs: runtime.scheduler.getSnapshots(),
@@ -444,7 +459,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "update_config",
       description:
-        "Update `~/.config/opencode-feishu-assistant/config.json` (module toggles, feed tag rules, daily digest Wiki/Recap URLs, styleProfile, knowledgeSources, or security.permissions) and reload scheduled jobs.",
+        "Update `~/.config/opencode-feishu-assistant/config.json` (and sync `STYLE.md`) and reload scheduled jobs.",
       input: z.object({
         modules: z
           .object({
@@ -452,6 +467,7 @@ export async function registerFeishuTools(
             archive: z.record(z.string(), z.unknown()).optional(),
             dailyDigest: z.record(z.string(), z.unknown()).optional(),
             styleReview: z.record(z.string(), z.unknown()).optional(),
+            botChat: z.record(z.string(), z.unknown()).optional(),
           })
           .optional(),
         knowledgeSources: z.record(z.string(), z.unknown()).optional(),
@@ -485,21 +501,28 @@ export async function registerFeishuTools(
             deepMerge(mutable.knowledgeSources as Record<string, unknown>, input.knowledgeSources);
           }
           if (input.styleProfile) {
+            cfg.styleProfile = runtime.memoryFiles.loadStyleProfile(cfg.styleProfile);
             deepMerge(mutable.styleProfile as Record<string, unknown>, input.styleProfile);
           }
           if (input.security) deepMerge(mutable.security as Record<string, unknown>, input.security);
           if (input.runtime) deepMerge(mutable.runtime as Record<string, unknown>, input.runtime);
         });
 
+        if (input.styleProfile) {
+          runtime.memoryFiles.saveStyleProfile(saved.styleProfile);
+        }
+
         runtime.configureJobsFromConfig();
         return jsonContent({
           ok: true,
           configPath: runtime.configStore.paths.configPath,
+          stylePath: runtime.configStore.paths.stylePath,
           modules: {
             inbox: saved.modules.inbox.enabled,
             archive: saved.modules.archive.enabled,
             dailyDigest: saved.modules.dailyDigest.enabled,
             styleReview: saved.modules.styleReview.enabled,
+            botChat: saved.modules.botChat.enabled,
           },
         });
       },
@@ -511,10 +534,24 @@ export async function registerFeishuTools(
         "Manually trigger one of the built-in background jobs (`inbox-poll`, `archive-sync`, `daily-digest`, `style-review`).",
       input: z.object({
         job_id: z.enum(["inbox-poll", "archive-sync", "daily-digest", "style-review"]),
+        date_label: z
+          .string()
+          .optional()
+          .describe("Optional YYYY-MM-DD date override when job_id is `daily-digest`."),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
         runtime.configureJobsFromConfig();
+        if (input.job_id === "daily-digest" && input.date_label) {
+          const cog = runtime.getCognitiveRuntime();
+          if (!cog) {
+            return jsonContent({ ok: false, error: "cognitive runtime not attached" });
+          }
+          const res = await runtime.dailyDigest.runDailyDigestCycle(cog, {
+            dateLabel: input.date_label,
+          });
+          return jsonContent({ ok: true, result: res });
+        }
         const result = await runtime.scheduler.runNow(input.job_id, { manual: true });
         return jsonContent({ ok: result.status !== "error", result });
       },

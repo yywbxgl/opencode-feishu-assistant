@@ -2,12 +2,13 @@ import { Plugin } from "@opencode/plugin";
 import { acquireSharedRuntime } from "./core/coordinator.js";
 import { registerFeishuAgents } from "./opencode/agents.js";
 import { registerFeishuCommands } from "./opencode/commands.js";
-import { createOpenCodeSessionLauncher } from "./opencode/launcher.js";
+import { createOpenCodeCognitiveRuntime } from "./opencode/launcher.js";
 import { registerFeishuTools } from "./opencode/tools.js";
 
 export type { AssistantConfig } from "./config/schema.js";
 export { AssistantConfigSchema, createDefaultConfig } from "./config/schema.js";
 export { ConfigStore, resolveAssistantPaths, resolveHomeDir } from "./config/store.js";
+export { BotMessageRouter, normalizeBotMessageEvent } from "./core/bot-router.js";
 export { CardActionRouter, normalizeCardEvent, resolveCardActionKey } from "./core/card-router.js";
 export { validateFeishuCard20 } from "./core/card-validator.js";
 export {
@@ -19,13 +20,25 @@ export {
   buildResolvedStyleProposalCard,
   buildStyleProposalCard,
 } from "./core/card-templates.js";
+export {
+  extractJsonFromText,
+  runStructuredGeneration,
+  wrapLegacyLauncher,
+} from "./core/cognition.js";
+export type { CognitiveRuntime, SessionLauncher } from "./core/cognition.js";
 export { acquireSharedRuntime } from "./core/coordinator.js";
 export { LarkCliClient, LarkCliError } from "./core/lark-client.js";
+export {
+  MemoryFiles,
+  parseStyleMarkdown,
+  renderStyleMarkdown,
+} from "./core/memory-files.js";
 export { AssistantScheduler, isWithinActiveHours } from "./core/scheduler.js";
 export { openSqliteDatabase } from "./core/sqlite.js";
 export { AssistantStorage } from "./core/storage.js";
 export { isBotSender, isNoiseMessage } from "./modules/archive/filters.js";
 export { ArchiveService, parseFeedTagMeta } from "./modules/archive/service.js";
+export { BotChatService } from "./modules/bot-chat/service.js";
 export {
   archivePersonalRecapToDoc,
   buildPersonalRecapXmlBody,
@@ -37,6 +50,7 @@ export {
 export {
   mergeProjectBrief,
   parseProjectBriefPayload,
+  ProjectBriefPatchSchema,
   renderProjectBriefMarkdown,
   renderProjectIndexMarkdown,
 } from "./modules/daily-digest/project-briefs.js";
@@ -48,14 +62,18 @@ export {
   normalizeIncomingMessage,
 } from "./modules/inbox/filters.js";
 export { buildTriagePrompt } from "./modules/inbox/prompt.js";
-export { InboxService } from "./modules/inbox/service.js";
+export { DraftRewriteOutputSchema, InboxL1DecisionSchema, InboxService } from "./modules/inbox/service.js";
 export {
   extractCandidateGlossaryTerms,
   StyleChangeSchema,
   StyleReviewService,
 } from "./modules/style-review/service.js";
 export { buildAssistantPermissions, FEISHU_ASSISTANT_AGENT } from "./opencode/agents.js";
-export { parseModelRef } from "./opencode/launcher.js";
+export {
+  createOpenCodeCognitiveRuntime,
+  createOpenCodeSessionLauncher,
+  parseModelRef,
+} from "./opencode/launcher.js";
 export { BackgroundSessionMonitor } from "./opencode/session-monitor.js";
 
 export default Plugin.define({
@@ -65,7 +83,15 @@ export default Plugin.define({
     const { runtime, release } = acquireSharedRuntime(homeDir);
     const config = runtime.getConfig();
 
-    runtime.setSessionLauncher(createOpenCodeSessionLauncher(ctx, runtime.sessionMonitor));
+    const cognition = createOpenCodeCognitiveRuntime(ctx, {
+      monitor: runtime.sessionMonitor,
+      getConfig: () => runtime.getConfig(),
+    });
+    runtime.setCognitiveRuntime(cognition);
+    runtime.sessionMonitor.setPushAdapter({
+      send: (params) => cognition.sendPhonePush(params),
+      clear: (ids) => cognition.clearPhonePush(ids),
+    });
     runtime.sessionMonitor.attachOpenCodeEvents(ctx);
 
     await registerFeishuAgents(ctx, runtime);
@@ -76,6 +102,9 @@ export default Plugin.define({
       directory: ctx.location.directory,
       homeDir: runtime.configStore.paths.homeDir,
       autoStart: config.runtime.autoStart,
+      cognitionMode: config.runtime.cognitionMode,
+      statelessReady: cognition.hasStatelessGeneration(),
+      botChatEnabled: config.modules.botChat.enabled,
     });
 
     if (config.runtime.autoStart) {

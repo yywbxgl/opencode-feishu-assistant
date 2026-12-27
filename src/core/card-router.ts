@@ -106,11 +106,11 @@ export class CardActionRouter {
     const event = normalizeCardEvent(raw);
     const ownerId = overrideSelfOpenId ?? this.selfOpenId;
 
-    // Guardrail 1: Only the authenticated owner may trigger card actions
-    if (ownerId && event.operatorId && event.operatorId !== ownerId) {
+    // Guardrail 1: Only the authenticated owner may trigger card actions (strict fail-closed)
+    if (!ownerId || !event.operatorId || event.operatorId !== ownerId) {
       this.logger.warn("Blocked unauthorized card callback", {
         operatorId: event.operatorId,
-        expected: ownerId,
+        expected: ownerId ?? "<unset>",
       });
       return { ok: false, ignored: true, reason: "unauthorized_operator" };
     }
