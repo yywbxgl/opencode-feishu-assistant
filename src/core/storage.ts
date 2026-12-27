@@ -57,7 +57,6 @@ export interface ArchivedChatMessage {
   chatId: string;
   chatName: string;
   project: string;
-  tier: string;
   senderId: string;
   senderName: string;
   senderType: string;
@@ -75,7 +74,6 @@ export interface SearchArchiveParams {
   query?: string;
   project?: string;
   chatId?: string;
-  tier?: string;
   sinceIso?: string;
   untilIso?: string;
   includeNoise?: boolean;
@@ -86,7 +84,6 @@ export interface ChatSyncCursor {
   chatId: string;
   chatName: string;
   project: string;
-  tier: string;
   lastMessageTime: string | null;
   lastMessageTimeMs: number;
   lastSyncedAt: string;
@@ -197,7 +194,6 @@ CREATE TABLE IF NOT EXISTS chat_archive_messages (
   chat_id TEXT NOT NULL,
   chat_name TEXT NOT NULL,
   project TEXT NOT NULL DEFAULT '',
-  tier TEXT NOT NULL DEFAULT 'P1',
   sender_id TEXT NOT NULL,
   sender_name TEXT NOT NULL,
   sender_type TEXT NOT NULL DEFAULT 'user',
@@ -213,7 +209,6 @@ CREATE TABLE IF NOT EXISTS chat_archive_messages (
 
 CREATE INDEX IF NOT EXISTS idx_archive_chat_time ON chat_archive_messages(chat_id, create_time_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_archive_project_time ON chat_archive_messages(project, create_time_ms DESC);
-CREATE INDEX IF NOT EXISTS idx_archive_tier_time ON chat_archive_messages(tier, create_time_ms DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS chat_archive_fts USING fts5(
   message_id UNINDEXED,
@@ -246,7 +241,6 @@ CREATE TABLE IF NOT EXISTS chat_sync_cursors (
   chat_id TEXT PRIMARY KEY,
   chat_name TEXT NOT NULL,
   project TEXT NOT NULL DEFAULT '',
-  tier TEXT NOT NULL DEFAULT 'P1',
   last_message_time TEXT,
   last_message_time_ms INTEGER NOT NULL DEFAULT 0,
   last_synced_at TEXT NOT NULL
@@ -611,10 +605,10 @@ export class AssistantStorage {
     return this.db.transaction(() => {
       const stmt = this.db.prepare(
         `INSERT OR IGNORE INTO chat_archive_messages (
-           message_id, chat_id, chat_name, project, tier,
+           message_id, chat_id, chat_name, project,
            sender_id, sender_name, sender_type, msg_type,
            create_time, create_time_ms, thread_id, content, app_link, is_noise, ingested_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       let inserted = 0;
       const now = utcNowIso();
@@ -624,7 +618,6 @@ export class AssistantStorage {
           m.chatId,
           m.chatName,
           m.project,
-          m.tier,
           m.senderId,
           m.senderName,
           m.senderType,
@@ -647,19 +640,17 @@ export class AssistantStorage {
     chatId: string;
     chatName: string;
     project: string;
-    tier: string;
     lastMessageTime: string | null;
     lastMessageTimeMs: number;
   }): void {
     this.db
       .prepare(
         `INSERT INTO chat_sync_cursors
-         (chat_id, chat_name, project, tier, last_message_time, last_message_time_ms, last_synced_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         (chat_id, chat_name, project, last_message_time, last_message_time_ms, last_synced_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(chat_id) DO UPDATE SET
            chat_name = excluded.chat_name,
            project = excluded.project,
-           tier = excluded.tier,
            last_message_time = CASE
              WHEN excluded.last_message_time_ms >= chat_sync_cursors.last_message_time_ms
                THEN excluded.last_message_time
@@ -672,7 +663,6 @@ export class AssistantStorage {
         params.chatId,
         params.chatName,
         params.project,
-        params.tier,
         params.lastMessageTime,
         params.lastMessageTimeMs,
         utcNowIso(),
@@ -687,14 +677,13 @@ export class AssistantStorage {
          LEFT JOIN (
            SELECT chat_id, COUNT(*) AS cnt FROM chat_archive_messages GROUP BY chat_id
          ) m ON c.chat_id = m.chat_id
-         ORDER BY c.tier ASC, c.project ASC, c.chat_name ASC`,
+         ORDER BY c.project ASC, c.chat_name ASC`,
       )
       .all<Record<string, unknown>>();
     return rows.map((r) => ({
       chatId: String(r.chat_id),
       chatName: String(r.chat_name),
       project: String(r.project ?? ""),
-      tier: String(r.tier ?? "P1"),
       lastMessageTime: r.last_message_time ? String(r.last_message_time) : null,
       lastMessageTimeMs: Number(r.last_message_time_ms ?? 0),
       lastSyncedAt: String(r.last_synced_at),
@@ -718,10 +707,6 @@ export class AssistantStorage {
       clauses.push("m.chat_id = ?");
       bind.push(params.chatId);
     }
-    if (params.tier) {
-      clauses.push("UPPER(m.tier) = UPPER(?)");
-      bind.push(params.tier);
-    }
     if (params.sinceIso) {
       const ms = Date.parse(params.sinceIso);
       if (!Number.isNaN(ms)) {
@@ -742,7 +727,6 @@ export class AssistantStorage {
       chatId: String(r.chat_id),
       chatName: String(r.chat_name),
       project: String(r.project ?? ""),
-      tier: String(r.tier ?? "P1"),
       senderId: String(r.sender_id),
       senderName: String(r.sender_name),
       senderType: String(r.sender_type ?? "user"),

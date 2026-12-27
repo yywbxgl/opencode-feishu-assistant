@@ -12,22 +12,6 @@ export const ActiveHoursSchema = z.object({
 
 export type ActiveHoursConfig = z.infer<typeof ActiveHoursSchema>;
 
-export const ChatTierSchema = z.enum(["P0", "P1", "P2"]);
-export type ChatTier = z.infer<typeof ChatTierSchema>;
-
-export const WatchedChatSchema = z.object({
-  chatId: z.string().min(3),
-  name: z.string().min(1),
-  tier: ChatTierSchema.default("P1"),
-  project: z.string().default(""),
-  keywords: z.array(z.string()).default([]),
-  enabled: z.boolean().default(true),
-  includeBots: z.boolean().default(false),
-  note: z.string().default(""),
-});
-
-export type WatchedChatConfig = z.infer<typeof WatchedChatSchema>;
-
 export const LocalCodebaseSchema = z.object({
   name: z.string().min(1),
   path: z.string().min(1),
@@ -65,7 +49,6 @@ export const InboxModuleSchema = z.object({
 
 export const FeedTagRuleSchema = z.object({
   project: z.string().min(1).optional(),
-  tier: ChatTierSchema.optional(),
   enabled: z.boolean().default(true),
   includeBots: z.boolean().default(false),
 });
@@ -75,15 +58,13 @@ export type FeedTagRule = z.infer<typeof FeedTagRuleSchema>;
 export const FeedTagsArchiveSchema = z.object({
   /** Automatically discover watched groups from Feishu Feed Groups (会话标签) */
   enabled: z.boolean().default(true),
-  /** Default tier for discovered tags without an explicit rule or [P0]/[P1] prefix */
-  defaultTier: ChatTierSchema.default("P1"),
   /** Optional allowlist of tag names; empty means all non-excluded Feishu tags */
   includeTags: z.array(z.string()).default([]),
   /** Tag names to ignore (e.g., personal/social tags) */
   excludeTags: z.array(z.string()).default([]),
-  /** Optional per-tag overrides mapping Feishu tag name -> { project, tier, enabled, includeBots } */
+  /** Optional per-tag overrides mapping Feishu tag name -> { project, enabled, includeBots } */
   tagRules: z.record(z.string(), FeedTagRuleSchema).default({}),
-  /** Also auto-include pinned Feishu shortcuts (置顶群) as P0 chats */
+  /** Also auto-include pinned Feishu shortcuts (置顶群) */
   includeShortcuts: z.boolean().default(false),
 });
 
@@ -93,14 +74,13 @@ export const ArchiveModuleSchema = z.object({
   enabled: z.boolean().default(false),
   syncCron: z.string().min(1).default("*/15 * * * *"),
   timezone: z.string().min(1).default("Asia/Shanghai"),
-  syncTiers: z.array(ChatTierSchema).default(["P0", "P1"]),
   maxPagesPerChat: z.number().int().min(1).max(20).default(3),
   retentionDays: z.number().int().min(7).max(365).default(60),
   initialLookbackHours: z.number().int().min(1).max(720).default(72),
   noiseFilterEnabled: z.boolean().default(true),
+  /** Specific group chatIds (`oc_xxx`) to ignore even if present in a watched Feishu tag or shortcut */
+  excludeChatIds: z.array(z.string()).default([]),
   feedTags: FeedTagsArchiveSchema.default(() => FeedTagsArchiveSchema.parse({})),
-  /** Optional manual overrides / extra chats (takes precedence over feedTags by chatId) */
-  watchedChats: z.array(WatchedChatSchema).default([]),
 });
 
 export const ProjectBriefTrackSchema = z.object({

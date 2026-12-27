@@ -1,4 +1,9 @@
-import type { WatchedChatConfig } from "../../config/schema.js";
+export interface ArchiveChatTarget {
+  chatId: string;
+  name: string;
+  project: string;
+}
+
 import type { ArchivedChatMessage } from "../../core/storage.js";
 
 const LOW_SIGNAL_EXACT = new Set([
@@ -99,7 +104,7 @@ export function parseTimestampMs(raw: unknown): number {
 
 export function normalizeArchivedMessage(
   raw: Record<string, unknown>,
-  chat: WatchedChatConfig,
+  chat: ArchiveChatTarget,
   noiseFilterEnabled: boolean,
 ): ArchivedChatMessage | null {
   const messageId = String(raw.message_id ?? "").trim();
@@ -118,7 +123,6 @@ export function normalizeArchivedMessage(
     chatId: chat.chatId,
     chatName: chat.name,
     project: chat.project,
-    tier: chat.tier,
     senderId: String(sender.id ?? ""),
     senderName: String(sender.name ?? sender.id ?? "Unknown"),
     senderType: String(sender.sender_type ?? "user"),

@@ -226,10 +226,10 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       },
     });
 
-    // Job 2: Tiered / Feed-Tag watched group archive sync
+    // Job 2: Feed-Tag & optional pinned-shortcut group archive sync
     this.scheduler.register({
       id: "archive-sync",
-      description: "Incrementally sync watched Feishu groups (auto-discovered via Feed Tags) into SQLite FTS5",
+      description: "Incrementally sync watched Feishu groups (auto-discovered via Feed Tags & optional shortcuts) into SQLite FTS5",
       schedule: {
         type: "cron",
         cron: config.modules.archive.syncCron,

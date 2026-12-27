@@ -101,7 +101,6 @@ export async function registerFeishuTools(
         query: z.string().optional().describe("Keyword or phrase to search (supports English & Chinese)."),
         project: z.string().optional().describe("Filter by project tag (case-insensitive)."),
         chat_id: z.string().optional().describe("Filter by specific Feishu chat ID."),
-        tier: z.enum(["P0", "P1", "P2"]).optional().describe("Filter by watched-chat tier."),
         since_iso: z.string().optional().describe("Only include messages newer than this ISO timestamp."),
         include_noise: z.boolean().optional().describe("Include low-signal ack/emoji messages (default false)."),
         limit: z.number().int().min(1).max(100).optional().describe("Max results (default 30)."),
@@ -112,7 +111,6 @@ export async function registerFeishuTools(
           query: input.query,
           project: input.project,
           chatId: input.chat_id,
-          tier: input.tier,
           sinceIso: input.since_iso,
           includeNoise: input.include_noise,
           limit: input.limit,
@@ -423,7 +421,9 @@ export async function registerFeishuTools(
             archive: {
               enabled: config.modules.archive.enabled,
               feedTagsEnabled: config.modules.archive.feedTags.enabled,
-              manualWatchedChats: config.modules.archive.watchedChats.length,
+              includeShortcuts: config.modules.archive.feedTags.includeShortcuts,
+              excludeTags: config.modules.archive.feedTags.excludeTags,
+              excludeChatIds: config.modules.archive.excludeChatIds,
             },
             dailyDigest: {
               enabled: config.modules.dailyDigest.enabled,

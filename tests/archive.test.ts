@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/config/store.js";
-import { LarkCliClient } from "../src/core/lark-client.js";
+import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
 import { AssistantStorage } from "../src/core/storage.js";
 import { isBotSender, isNoiseMessage } from "../src/modules/archive/filters.js";
 import { ArchiveService } from "../src/modules/archive/service.js";
@@ -28,72 +28,86 @@ describe("Archive module (filters & sync)", () => {
     expect(isNoiseMessage("DoIP 诊断报 0x31 负响应，麻烦看下 Gerrit #4821")).toBe(false);
   });
 
-  it("syncs enabled P0/P1 watched chats, skips bots, tags noise, and supports search", async () => {
+  it("syncs watched chats from Feishu tags, skips excluded chats & bots, tags noise, and supports search", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-arch-"));
     tempDirs.push(dir);
 
     const cfgStore = new ConfigStore(dir);
     cfgStore.update((cfg) => {
       cfg.modules.archive.enabled = true;
-      cfg.modules.archive.watchedChats = [
-        {
-          chatId: "oc_p0",
-          name: "Core Project",
-          tier: "P0",
-          project: "ALPHA",
-          keywords: ["ALPHA"],
-          enabled: true,
-          includeBots: false,
-          note: "",
-        },
-        {
-          chatId: "oc_p2",
-          name: "Paused Group",
-          tier: "P2",
-          project: "BETA",
-          keywords: [],
-          enabled: true,
-          includeBots: false,
-          note: "",
-        },
-      ];
+      cfg.modules.archive.excludeChatIds = ["oc_ignored"];
+      cfg.modules.archive.feedTags.enabled = true;
+      cfg.modules.archive.feedTags.tagRules = {
+        "Alpha Tag": { project: "ALPHA", enabled: true, includeBots: false },
+      };
     });
 
     const storage = new AssistantStorage(cfgStore.paths.dbPath);
     stores.push(storage);
 
-    const runner = vi.fn().mockResolvedValue({
-      code: 0,
-      stdout: JSON.stringify({
-        ok: true,
-        data: {
-          messages: [
-            {
-              message_id: "om_bot",
-              sender: { id: "cli_bot", name: "Bot", sender_type: "app" },
-              msg_type: "text",
-              create_time: "2026-12-26T01:00:00Z",
-              content: "CI passed",
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args.includes("+feed-group-list")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              groups: [{ group_id: "ofg_alpha", name: "Alpha Tag", type: "normal" }],
             },
-            {
-              message_id: "om_ack",
-              sender: { id: "ou_1", name: "Alice", sender_type: "user" },
-              msg_type: "text",
-              create_time: "2026-12-26T02:00:00Z",
-              content: "收到，谢谢",
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+feed-group-list-item")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              items: [
+                { chat_name: "Core Project", feed_id: "oc_core", feed_type: "chat", update_time: "1700000000000" },
+                { chat_name: "Ignored Group", feed_id: "oc_ignored", feed_type: "chat", update_time: "1700000000000" },
+              ],
             },
-            {
-              message_id: "om_real",
-              sender: { id: "ou_2", name: "Bob", sender_type: "user" },
-              msg_type: "text",
-              create_time: "2026-12-26T03:00:00Z",
-              content: "ALPHA 基线已切到 v3.1，联调通过",
-            },
-          ],
-        },
-      }),
-      stderr: "",
-      timedOut: false,
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          data: {
+            messages: [
+              {
+                message_id: "om_bot",
+                sender: { id: "cli_bot", name: "Bot", sender_type: "app" },
+                msg_type: "text",
+                create_time: "2026-12-26T01:00:00Z",
+                content: "CI passed",
+              },
+              {
+                message_id: "om_ack",
+                sender: { id: "ou_1", name: "Alice", sender_type: "user" },
+                msg_type: "text",
+                create_time: "2026-12-26T02:00:00Z",
+                content: "收到，谢谢",
+              },
+              {
+                message_id: "om_real",
+                sender: { id: "ou_2", name: "Bob", sender_type: "user" },
+                msg_type: "text",
+                create_time: "2026-12-26T03:00:00Z",
+                content: "ALPHA 基线已切到 v3.1，联调通过",
+              },
+            ],
+          },
+        }),
+        stderr: "",
+        timedOut: false,
+      };
     });
 
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
@@ -101,7 +115,7 @@ describe("Archive module (filters & sync)", () => {
 
     const res = await service.syncWatchedChats({ pruneExpired: false });
     expect(res.ok).toBe(true);
-    expect(res.syncedChats).toBe(1); // P2 skipped
+    expect(res.syncedChats).toBe(1); // oc_ignored skipped
     expect(res.totalInserted).toBe(2); // bot skipped, ack + real archived
 
     // Default search excludes noise

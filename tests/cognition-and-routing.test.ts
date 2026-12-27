@@ -184,7 +184,6 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
         messageId: "om_proj_1",
         chatId: "oc_proj",
         chatName: "ALPHA 诊断组",
-        tier: "P0",
         project: "ALPHA",
         senderId: "ou_dev",
         senderName: "Dev",
@@ -201,7 +200,6 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
     storage.updateChatSyncCursor({
       chatId: "oc_proj",
       chatName: "ALPHA 诊断组",
-      tier: "P0",
       project: "ALPHA",
       lastMessageTime: new Date().toISOString(),
       lastMessageTimeMs: Date.now(),
