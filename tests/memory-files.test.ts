@@ -6,8 +6,10 @@ import { StyleProfileSchema } from "../src/config/schema.js";
 import { resolveAssistantPaths } from "../src/config/store.js";
 import {
   MemoryFiles,
+  parseDailyRecapMarkdown,
   parseStyleMarkdown,
   renderStyleMarkdown,
+  upsertDailyRecapMarkdown,
 } from "../src/core/memory-files.js";
 
 const tmpDirs: string[] = [];
@@ -89,5 +91,72 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
     expect(path.basename(p1)).toBe("ALPHA_SIP.md");
     expect(fs.existsSync(idx)).toBe(true);
     expect(mem.listProjectMarkdownFiles()).toEqual([p1]);
+  });
+
+  it("upserts monthly daily/YYYY-MM.md newest-first, refreshes existing date in place, and preserves manual edits", () => {
+    const home = makeTmpHome();
+    const paths = resolveAssistantPaths(home);
+    const mem = new MemoryFiles(paths);
+
+    const rNov = mem.upsertDailyRecap({
+      dateLabel: "2026-11-30",
+      workItems: ["完成 11 月里程碑收尾"],
+      communicationItems: [],
+    });
+    expect(rNov.action).toBe("inserted");
+    expect(rNov.filePath).toBe(path.join(paths.dailyDir, "2026-11.md"));
+
+    const r1 = mem.upsertDailyRecap({
+      dateLabel: "2026-12-24",
+      workItems: ["排查构建失败"],
+      communicationItems: ["与 QA 对齐提测节奏"],
+    });
+    expect(r1.action).toBe("inserted");
+    expect(r1.filePath).toBe(path.join(paths.dailyDir, "2026-12.md"));
+
+    // Manually edit 2026-12-24 entry in daily/2026-12.md
+    const edited = mem
+      .readDailyMarkdown("2026-12")
+      .replace("排查构建失败", "排查构建失败（已手动补充原因）");
+    fs.writeFileSync(r1.filePath, edited, "utf8");
+
+    const r2 = mem.upsertDailyRecap({
+      dateLabel: "2026-12-26",
+      workItems: ["完成接口评审"],
+      communicationItems: [],
+    });
+    expect(r2.action).toBe("inserted");
+
+    const r3 = mem.upsertDailyRecap({
+      dateLabel: "2026-12-25",
+      workItems: ["合并诊断补丁"],
+      communicationItems: ["参加周会"],
+    });
+    expect(r3.action).toBe("inserted");
+
+    const r4 = mem.upsertDailyRecap({
+      dateLabel: "2026-12-25",
+      workItems: ["合并诊断补丁并验证回归"],
+      communicationItems: [],
+    });
+    expect(r4.action).toBe("updated");
+
+    expect(mem.listDailyMarkdownFiles()).toEqual([
+      path.join(paths.dailyDir, "2026-12.md"),
+      path.join(paths.dailyDir, "2026-11.md"),
+    ]);
+
+    const parsed = parseDailyRecapMarkdown(mem.readDailyMarkdown("2026-12"));
+    expect(parsed.sections.map((s) => s.date)).toEqual(["2026-12-26", "2026-12-25", "2026-12-24"]);
+    expect(parsed.sections[1]!.body).toContain("合并诊断补丁并验证回归");
+    expect(parsed.sections[1]!.body).not.toContain("参加周会");
+    expect(parsed.sections[2]!.body).toContain("已手动补充原因");
+
+    const skipped = upsertDailyRecapMarkdown(mem.readDailyMarkdown("2026-12"), {
+      dateLabel: "2026-12-27",
+      workItems: [],
+      communicationItems: [],
+    });
+    expect(skipped.action).toBe("skipped_empty");
   });
 });

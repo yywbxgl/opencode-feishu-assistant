@@ -7,11 +7,9 @@ import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.j
 import { AssistantStorage } from "../src/core/storage.js";
 import { ArchiveService } from "../src/modules/archive/service.js";
 import {
-  archivePersonalRecapToDoc,
   collectPersonalDayEvidence,
   deliverPersonalRecapCard,
   getTargetDateWindow,
-  parseDailyDocXml,
 } from "../src/modules/daily-digest/personal-recap.js";
 import { buildPersonalRecapCard } from "../src/core/card-templates.js";
 import {
@@ -283,56 +281,75 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(alerts.some((a) => a.includes("个人晚报数据采集失败") && a.includes("im search scope missing"))).toBe(true);
   });
 
-  it("builds personal recap Card 2.0 and archives newest-first into Feishu XML doc idempotently", async () => {
+  it("builds personal recap Card 2.0 and archives newest-first into monthly daily/YYYY-MM.md idempotently", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-daily-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
     const card = buildPersonalRecapCard({
       dateLabel: "2026-12-25",
       workItems: ["完成 DoIP 审查"],
       communicationItems: ["参加排期会"],
-      archiveDocUrl: "https://example.feishu.cn/wiki/wikcnExampleDailyDoc",
     });
     expect((card.config as Record<string, unknown>).width_mode).toBe("fill");
     expect((card.header as Record<string, unknown>).template).toBe("turquoise");
 
-    const parsed = parseDailyDocXml(
-      `<title id="t1">个人工作 daily</title><h2 id="h_25">2026-12-25</h2><p id="p1"><b>今天做了什么</b></p><ul><li id="l1">旧记录</li></ul><h2 id="h_24">2026-12-24</h2><p id="p2"><b>沟通</b></p><ul><li id="l2">昨天记录</li></ul>`,
-    );
-    expect(parsed.sections).toHaveLength(2);
-    expect(parsed.sections[0]).toEqual({
-      date: "2026-12-25",
-      headingId: "h_25",
-      bodyBlockIds: ["p1", "l1"],
-    });
-
-    const commands: string[][] = [];
-    let fetchCount = 0;
     const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
-      commands.push(args);
-      if (args.includes("+fetch")) {
-        fetchCount += 1;
-        const xml =
-          fetchCount === 1
-            ? `<title id="t1">个人工作 daily</title><h2 id="h_25">2026-12-25</h2><p id="p1"><b>今天做了什么</b></p><ul><li id="l1">旧记录</li></ul>`
-            : `<title id="t1">个人工作 daily</title><h2 id="h_25">2026-12-25</h2><p id="p_new"><b>今天做了什么</b></p><ul><li id="l_new">新记录</li></ul>`;
+      if (args.includes("status")) {
         return {
           code: 0,
-          stdout: JSON.stringify({ ok: true, data: { document: { content: xml } } }),
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
           stderr: "",
           timedOut: false,
         };
+      }
+      if (args.includes("+messages-send")) {
+        return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_recap_1"}}', stderr: "", timedOut: false };
       }
       return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
     });
 
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
-    const archived = await archivePersonalRecapToDoc(lark, {
-      docUrl: "https://example.feishu.cn/wiki/wikcnExampleDailyDoc",
+    const archive = new ArchiveService(storage, lark, cfgStore);
+    const digest = new DailyDigestService(storage, lark, cfgStore, archive);
+
+    const expectedMonthPath = path.join(cfgStore.paths.dailyDir, "2026-12.md");
+    const first = await digest.pushPersonalRecap({
+      dateLabel: "2026-12-24",
+      workItems: ["梳理模块接口"],
+      communicationItems: ["与架构组对齐方案"],
+    });
+    expect(first.ok).toBe(true);
+    expect(first.dailyAction).toBe("inserted");
+    expect(first.dailyPath).toBe(expectedMonthPath);
+
+    const second = await digest.pushPersonalRecap({
       dateLabel: "2026-12-25",
-      workItems: ["新记录"],
+      workItems: ["完成 DoIP 审查"],
+      communicationItems: ["参加排期会"],
+    });
+    expect(second.dailyAction).toBe("inserted");
+
+    const updated = await digest.pushPersonalRecap({
+      dateLabel: "2026-12-25",
+      workItems: ["完成 DoIP 审查并合入修复"],
       communicationItems: [],
     });
-    expect(archived.ok).toBe(true);
-    expect(archived.action).toBe("updated");
-    expect(archived.verified).toBe(true);
-    expect(commands.some((a) => a.includes("block_replace") && a.includes("p1") && a.includes("l1"))).toBe(true);
+    expect(updated.dailyAction).toBe("updated");
+
+    const dailyMd = fs.readFileSync(expectedMonthPath, "utf8");
+    const idx25 = dailyMd.indexOf("## 2026-12-25");
+    const idx24 = dailyMd.indexOf("## 2026-12-24");
+    expect(idx25).toBeGreaterThan(-1);
+    expect(idx24).toBeGreaterThan(idx25);
+    expect(dailyMd).toContain("完成 DoIP 审查并合入修复");
+    expect(dailyMd).not.toContain("参加排期会");
+    expect(dailyMd).toContain("梳理模块接口");
   });
 });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sanitizeProjectFileName } from "../../core/memory-files.js";
 
 export const NamedLinkSchema = z.object({
   title: z.string().min(1),
@@ -233,7 +234,6 @@ export function renderProjectIndexMarkdown(
   briefs: Array<{
     project: string;
     title: string;
-    wikiUrl: string | null;
     updatedAt: string;
     baseline: string;
   }>,
@@ -243,11 +243,12 @@ export function renderProjectIndexMarkdown(
     "",
     `> 自动生成与刷新时间：${new Date().toISOString()}`,
     "",
-    "| 项目 | 活文档 | 当前基线 | 最近更新 |",
+    "| 项目 | 本地活文档 | 当前基线 | 最近更新 |",
     "| :--- | :--- | :--- | :--- |",
   ];
   for (const b of briefs) {
-    const docLink = b.wikiUrl ? `[${b.title}](${b.wikiUrl})` : b.title;
+    const fileName = `${sanitizeProjectFileName(b.project)}.md`;
+    const docLink = `[${b.title}](./${fileName})`;
     lines.push(`| **${b.project}** | ${docLink} | ${b.baseline || "—"} | ${b.updatedAt.slice(0, 10)} |`);
   }
   return `${lines.join("\n")}\n`;

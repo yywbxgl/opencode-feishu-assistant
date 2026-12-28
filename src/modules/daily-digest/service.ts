@@ -15,7 +15,6 @@ import { MemoryFiles } from "../../core/memory-files.js";
 import type { ArchivedChatMessage, AssistantStorage } from "../../core/storage.js";
 import type { ArchiveService } from "../archive/service.js";
 import {
-  archivePersonalRecapToDoc,
   collectPersonalDayEvidence,
   deliverPersonalRecapCard,
   getTargetDateWindow,
@@ -54,7 +53,6 @@ function sanitizeUntrustedBlock(text: string): string {
 export interface ProjectDigestBundle {
   project: string;
   title: string;
-  wikiUrl: string | null;
   sinceTime: string | null;
   newestMessageTime: string;
   newMessageCount: number;
@@ -129,7 +127,6 @@ export class DailyDigestService {
       bundles.push({
         project,
         title: existing?.title ?? `${project} 项目活文档`,
-        wikiUrl: existing?.wikiUrl ?? null,
         sinceTime: existing?.lastDigestMessageTime ?? null,
         newestMessageTime,
         newMessageCount: msgs.length,
@@ -146,42 +143,31 @@ export class DailyDigestService {
     title?: string;
     patch: ProjectBriefPatch;
     lastDigestMessageTime?: string;
-    syncWiki?: boolean;
-    updateIndexPage?: boolean;
   }): Promise<{
     project: string;
     title: string;
-    wikiUrl: string | null;
-    wikiSynced: boolean;
+    markdownPath: string | null;
   }> {
-    const config = this.configStore.load();
-    const pbCfg = config.modules.dailyDigest.projectBrief;
     const existing = this.storage.getProjectBrief(params.project);
     const currentPayload = parseProjectBriefPayload(existing?.payloadJson);
     const merged = mergeProjectBrief(currentPayload, params.patch);
     const title = params.title?.trim() || existing?.title || `${params.project} 项目活文档`;
-
-    let wikiNodeToken = existing?.wikiNodeToken ?? null;
-    let wikiUrl = existing?.wikiUrl ?? null;
-    let wikiSynced = false;
 
     const saved = this.storage.upsertProjectBrief({
       project: params.project,
       title,
       payloadJson: JSON.stringify(merged),
       lastDigestMessageTime: params.lastDigestMessageTime ?? existing?.lastDigestMessageTime ?? null,
-      wikiNodeToken,
-      wikiUrl,
     });
 
-    // Always materialize human-readable local Markdown (`projects/<PROJECT>.md` + `projects/INDEX.md`)
+    // Materialize human-readable local Markdown (`projects/<PROJECT>.md` + `projects/INDEX.md`)
     const md = renderProjectBriefMarkdown(params.project, title, merged, saved.updatedAt);
+    let markdownPath: string | null = null;
     try {
-      this.memoryFiles.writeProjectBriefMarkdown(params.project, md);
+      markdownPath = this.memoryFiles.writeProjectBriefMarkdown(params.project, md);
       const allLocalBriefs = this.storage.listProjectBriefs().map((b) => ({
         project: b.project,
         title: b.title,
-        wikiUrl: b.wikiUrl,
         updatedAt: b.updatedAt,
         baseline: parseProjectBriefPayload(b.payloadJson).currentBaseline,
       }));
@@ -193,98 +179,22 @@ export class DailyDigestService {
       });
     }
 
-    const shouldSyncWiki = (params.syncWiki ?? true) && Boolean(pbCfg.parentNodeToken || wikiUrl);
-    if (shouldSyncWiki) {
-      try {
-        if (wikiUrl || wikiNodeToken) {
-          await this.lark.overwriteWikiMarkdownDoc({
-            docRef: wikiUrl || wikiNodeToken!,
-            markdown: md,
-            profile: pbCfg.wikiProfile,
-          });
-          wikiSynced = true;
-        } else if (pbCfg.parentNodeToken) {
-          const created = await this.lark.createWikiMarkdownDoc({
-            parentNodeToken: pbCfg.parentNodeToken,
-            title,
-            markdown: md,
-            profile: pbCfg.wikiProfile,
-          });
-          const docInfo = (
-            created.document && typeof created.document === "object" ? created.document : created
-          ) as Record<string, unknown>;
-          wikiNodeToken = docInfo.document_id
-            ? String(docInfo.document_id)
-            : docInfo.node_token
-              ? String(docInfo.node_token)
-              : null;
-          wikiUrl = docInfo.url ? String(docInfo.url) : null;
-          this.storage.upsertProjectBrief({
-            project: params.project,
-            title,
-            payloadJson: JSON.stringify(merged),
-            lastDigestMessageTime: saved.lastDigestMessageTime,
-            wikiNodeToken,
-            wikiUrl,
-          });
-          wikiSynced = true;
-        }
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn("Failed to sync project brief to Feishu Wiki", {
-          project: params.project,
-          error: errMsg,
-        });
-        await this.lark.notifyOwnerError({
-          scope: `项目活文档同步 Wiki 失败 (${params.project})`,
-          message: errMsg,
-          detail: "项目活文档已保存到本地数据库，但写入飞书 Wiki 失败。",
-          dedupeKey: `wiki-sync-err:${params.project}`,
-          cooldownMs: 30 * 60 * 1000,
-        });
-      }
-
-      if (params.updateIndexPage && pbCfg.parentUrl) {
-        try {
-          const allBriefs = this.storage.listProjectBriefs().map((b) => ({
-            project: b.project,
-            title: b.title,
-            wikiUrl: b.wikiUrl,
-            updatedAt: b.updatedAt,
-            baseline: parseProjectBriefPayload(b.payloadJson).currentBaseline,
-          }));
-          const indexMd = renderProjectIndexMarkdown(allBriefs);
-          await this.lark.overwriteWikiMarkdownDoc({
-            docRef: pbCfg.parentUrl,
-            markdown: indexMd,
-            profile: pbCfg.wikiProfile,
-          });
-        } catch (err) {
-          this.logger.warn("Failed to refresh Wiki index page", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    }
-
-    return { project: params.project, title, wikiUrl, wikiSynced };
+    return { project: params.project, title, markdownPath };
   }
 
   /** Push Card 1: Independent Project Evening Brief Card 2.0 */
   async pushProjectEveningBrief(params: {
     dateLabel: string;
-    projectUpdates: Array<{ project: string; summary: string; wikiUrl?: string }>;
+    projectUpdates: Array<{ project: string; summary: string }>;
     highlights?: string[];
   }): Promise<{ ok: boolean; messageId: string | null }> {
     const identity = await this.lark.getSelfIdentity();
     if (!identity.botAvailable) return { ok: false, messageId: null };
 
-    const config = this.configStore.load();
     const card = buildProjectEveningBriefCard({
       dateLabel: params.dateLabel,
       projectUpdates: params.projectUpdates,
       highlights: params.highlights,
-      wikiIndexUrl: config.modules.dailyDigest.projectBrief.parentUrl || undefined,
     });
 
     const sent = await this.lark.sendCardAsBot({
@@ -308,61 +218,49 @@ export class DailyDigestService {
 
   /**
    * Push Card 2: Independent Personal Daily Recap Card 2.0 + deterministic newest-first
-   * incremental archive into the configured personal daily Feishu document.
+   * incremental archive into monthly local Markdown (`daily/YYYY-MM.md`).
    */
   async pushPersonalRecap(params: {
     dateLabel: string;
     workItems: string[];
     communicationItems: string[];
-    archiveToDoc?: boolean;
   }): Promise<{
     ok: boolean;
     messageId: string | null;
-    archive: { ok: boolean; action: string; verified: boolean; docUrl: string } | null;
+    dailyPath: string | null;
+    dailyAction: "inserted" | "updated" | "skipped_empty";
   }> {
-    const config = this.configStore.load();
-    const prCfg = config.modules.dailyDigest.personalRecap;
     const workItems = params.workItems.map((s) => s.trim()).filter(Boolean);
     const communicationItems = params.communicationItems.map((s) => s.trim()).filter(Boolean);
 
     if (workItems.length === 0 && communicationItems.length === 0) {
-      return { ok: true, messageId: null, archive: null };
+      return { ok: true, messageId: null, dailyPath: null, dailyAction: "skipped_empty" };
+    }
+
+    let dailyPath: string | null = null;
+    let dailyAction: "inserted" | "updated" | "skipped_empty" = "skipped_empty";
+    try {
+      const archived = this.memoryFiles.upsertDailyRecap({
+        dateLabel: params.dateLabel,
+        workItems,
+        communicationItems,
+      });
+      dailyPath = archived.filePath;
+      dailyAction = archived.action;
+    } catch (err) {
+      this.logger.warn("Failed to archive personal recap to local daily markdown", {
+        dateLabel: params.dateLabel,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     const cardRes = await deliverPersonalRecapCard(this.lark, {
       dateLabel: params.dateLabel,
       workItems,
       communicationItems,
-      archiveDocUrl: prCfg.archiveDocUrl || undefined,
     });
 
-    let archive: { ok: boolean; action: string; verified: boolean; docUrl: string } | null = null;
-    if ((params.archiveToDoc ?? true) && prCfg.archiveDocUrl) {
-      try {
-        archive = await archivePersonalRecapToDoc(this.lark, {
-          docUrl: prCfg.archiveDocUrl,
-          profile: prCfg.archiveDocProfile,
-          dateLabel: params.dateLabel,
-          workItems,
-          communicationItems,
-        });
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn("Failed to archive personal recap to Feishu doc", {
-          dateLabel: params.dateLabel,
-          error: errMsg,
-        });
-        await this.lark.notifyOwnerError({
-          scope: `个人工作回顾文档归档失败 (${params.dateLabel})`,
-          message: errMsg,
-          detail: "个人晚报卡片已尝试推送，但写入个人日报飞书文档失败。",
-          dedupeKey: `personal-doc-archive-err:${params.dateLabel}`,
-          cooldownMs: 0,
-        });
-      }
-    }
-
-    return { ok: cardRes.ok, messageId: cardRes.messageId, archive };
+    return { ok: cardRes.ok, messageId: cardRes.messageId, dailyPath, dailyAction };
   }
 
   /** Push a lightweight 0-Token notice when a daily digest track has no new activity. */
@@ -374,20 +272,17 @@ export class DailyDigestService {
     const identity = await this.lark.getSelfIdentity();
     if (!identity.botAvailable) return { ok: false, messageId: null };
 
-    const config = this.configStore.load();
     const card =
       params.track === "project"
         ? buildProjectEveningBriefCard({
             dateLabel: params.dateLabel,
             projectUpdates: [],
-            wikiIndexUrl: config.modules.dailyDigest.projectBrief.parentUrl || undefined,
             emptyNote: params.note,
           })
         : buildPersonalRecapCard({
             dateLabel: params.dateLabel,
             workItems: [],
             communicationItems: [],
-            archiveDocUrl: config.modules.dailyDigest.personalRecap.archiveDocUrl || undefined,
             emptyNote: params.note,
           });
 
@@ -434,7 +329,6 @@ export class DailyDigestService {
       newMessageCount: b.newMessageCount,
       sinceTime: b.sinceTime,
       newestMessageTime: b.newestMessageTime,
-      wikiUrl: b.wikiUrl,
     }));
 
     // 3. 0-Token gate for Track 2 (Personal Daily Recap)
@@ -521,12 +415,10 @@ export class DailyDigestService {
     // 5. L1 Stateless structured generation (no heavy OpenCode session spawned!)
     if (config.runtime.cognitionMode === "auto" && cognition.hasStatelessGeneration()) {
       const model = config.runtime.fastModel || config.runtime.model;
-      const projectUpdates: Array<{ project: string; summary: string; wikiUrl?: string }> = [];
+      const projectUpdates: Array<{ project: string; summary: string }> = [];
       const highlights: string[] = [];
 
-      for (let i = 0; i < activeBundles.length; i += 1) {
-        const bundle = activeBundles[i]!;
-        const isLast = i === activeBundles.length - 1;
+      for (const bundle of activeBundles) {
         const compactMessages = (bundle.messages ?? []).map((m) => ({
           time: m.createTime,
           chat: m.chatName,
@@ -555,18 +447,15 @@ export class DailyDigestService {
           schema: StatelessProjectDistillSchema,
           model,
         });
-        const saved = await this.saveProjectBrief({
+        await this.saveProjectBrief({
           project: bundle.project,
           title: bundle.title,
           patch: distilled.patch,
           lastDigestMessageTime: bundle.newestMessageTime || undefined,
-          syncWiki: true,
-          updateIndexPage: isLast,
         });
         projectUpdates.push({
           project: bundle.project,
           summary: distilled.eveningSummary,
-          wikiUrl: saved.wikiUrl ?? undefined,
         });
         for (const h of distilled.highlights) {
           if (h.trim()) highlights.push(`[${bundle.project}] ${h.trim()}`);
@@ -616,7 +505,6 @@ export class DailyDigestService {
           dateLabel: window.dateLabel,
           workItems: recap.workItems,
           communicationItems: recap.communicationItems,
-          archiveToDoc: Boolean(digestCfg.personalRecap.archiveDocUrl),
         });
         personalPushed = pushed.ok;
       }
@@ -644,7 +532,6 @@ export class DailyDigestService {
             hasEvidence: hasPersonalEvidence,
             sentMessageCount: personalEvidence?.sentMessages.length ?? 0,
             meetingCount: personalEvidence?.meetings.length ?? 0,
-            archiveDocUrl: digestCfg.personalRecap.archiveDocUrl,
             pushMarkdownMessage: digestCfg.personalRecap.pushMarkdownMessage,
           },
           projectPushCard: digestCfg.projectBrief.pushEveningCard,

@@ -44,7 +44,7 @@ Stay focused in your code while OpenCode watches your Feishu / Lark inbox, digs 
   Syncs project groups right from your existing **Feishu chat tags** into a fast local search index. Need to track a new project group or mute an old one? Just drag it between tags in Feishu — no config file editing required.
 
 - 🌙 **Two Clean Daily Digests Every Evening**
-  Delivers two separate evening summaries to your Feishu: a **Project Progress Digest** (optionally synced to your personal Wiki) and a **Personal Work Recap** built from what you actually sent and meetings you actually attended — factual, concise, and free of nagging to-do lists.
+  Delivers two separate evening summaries to your Feishu: a **Project Progress Digest** (saved to local `projects/*.md`) and a **Personal Work Recap** (archived newest-first in monthly `daily/YYYY-MM.md`) built from what you actually sent and meetings you actually attended — factual, concise, and free of nagging to-do lists.
 
 - ✨ **Learns Your Writing Style Over Time**
   Each week, reviews your real replies and how you edited its drafts, then sends a checklist card in Feishu. Keep the suggestions you like, uncheck the rest, and apply in one click.
@@ -56,7 +56,7 @@ Stay focused in your code while OpenCode watches your Feishu / Lark inbox, digs 
   Chat directly with your Feishu Bot from your phone to run quick commands (`help`, `status`, `drafts`, `triage`, `digest`, `style`), reply to any approval card to rewrite a draft on the spot, query local group memory, or escalate deep research straight to OpenCode. Strictly fail-closed to your own `open_id` in P2P DMs.
 
 - 📝 **Markdown-First Local Memory**
-  Human-editable `STYLE.md` and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — cross-platform pure TypeScript with zero native build tools.
+  Human-editable `STYLE.md`, `daily/YYYY-MM.md`, and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — zero external Wiki setup required, cross-platform pure TypeScript with zero native build tools.
 
 ---
 

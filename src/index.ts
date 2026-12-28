@@ -30,8 +30,12 @@ export { acquireSharedRuntime } from "./core/coordinator.js";
 export { LarkCliClient, LarkCliError } from "./core/lark-client.js";
 export {
   MemoryFiles,
+  parseDailyRecapMarkdown,
   parseStyleMarkdown,
+  renderDailyRecapBody,
   renderStyleMarkdown,
+  sanitizeProjectFileName,
+  upsertDailyRecapMarkdown,
 } from "./core/memory-files.js";
 export { AssistantScheduler, isWithinActiveHours } from "./core/scheduler.js";
 export { openSqliteDatabase } from "./core/sqlite.js";
@@ -40,12 +44,9 @@ export { isBotSender, isNoiseMessage } from "./modules/archive/filters.js";
 export { ArchiveService, parseFeedTagMeta } from "./modules/archive/service.js";
 export { BotChatService } from "./modules/bot-chat/service.js";
 export {
-  archivePersonalRecapToDoc,
-  buildPersonalRecapXmlBody,
   collectPersonalDayEvidence,
   deliverPersonalRecapCard,
   getTargetDateWindow,
-  parseDailyDocXml,
 } from "./modules/daily-digest/personal-recap.js";
 export {
   mergeProjectBrief,

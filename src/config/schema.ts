@@ -88,10 +88,6 @@ export const ArchiveModuleSchema = z.object({
 
 export const ProjectBriefTrackSchema = z.object({
   enabled: z.boolean().default(true),
-  wikiProfile: z.string().default("default"),
-  parentNodeToken: z.string().default(""),
-  parentUrl: z.string().default(""),
-  parentTitle: z.string().default("AI-gen-项目"),
   /** Push an independent Feishu Card 2.0 evening project brief */
   pushEveningCard: z.boolean().default(true),
   fallbackDays: z.number().int().min(1).max(30).default(7),
@@ -100,10 +96,7 @@ export const ProjectBriefTrackSchema = z.object({
 
 export const PersonalRecapTrackSchema = z.object({
   enabled: z.boolean().default(true),
-  /** Target Feishu Wiki/Docx URL for incremental newest-first daily recap archive */
-  archiveDocUrl: z.string().default(""),
-  archiveDocProfile: z.string().default("default"),
-  /** Push an independent Feishu Markdown recap message (separate from project brief card) */
+  /** Push an independent Feishu Card 2.0 personal recap (and archive to local daily/YYYY-MM.md) */
   pushMarkdownMessage: z.boolean().default(true),
   includeMeetings: z.boolean().default(true),
   excludeSelfChat: z.boolean().default(true),

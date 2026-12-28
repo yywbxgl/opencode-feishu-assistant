@@ -10,7 +10,7 @@ function atomicWriteUtf8(filePath: string, content: string): void {
   fs.renameSync(tmpPath, filePath);
 }
 
-function sanitizeProjectFileName(project: string): string {
+export function sanitizeProjectFileName(project: string): string {
   const cleaned = project
     .trim()
     .replace(/[\\/:*?"<>|]+/g, "_")
@@ -215,6 +215,137 @@ export function parseStyleMarkdown(markdown: string, fallback?: StyleProfile): S
   });
 }
 
+export interface DailyRecapSection {
+  date: string;
+  body: string;
+}
+
+function resolveDailyMonthKey(dateOrMonth: string): string {
+  const m = dateOrMonth.trim().match(/^(\d{4}-\d{2})/);
+  if (m) return m[1]!;
+  return sanitizeProjectFileName(dateOrMonth);
+}
+
+function buildDefaultDailyHeader(monthKey: string): string {
+  return [
+    `# 个人每日工作回顾 (${monthKey})`,
+    "",
+    `> 本文件按日期倒序自动归档 ${monthKey} 的每日工作与沟通记录，同一天重跑会自动刷新当天章节；你也可以直接编辑或让助手按需修改。`,
+  ].join("\n");
+}
+
+export function renderDailyRecapBody(params: {
+  workItems: string[];
+  communicationItems: string[];
+}): string {
+  const workItems = params.workItems.map((s) => s.trim()).filter(Boolean);
+  const communicationItems = params.communicationItems.map((s) => s.trim()).filter(Boolean);
+  const blocks: string[] = [];
+  if (workItems.length > 0) {
+    blocks.push(
+      ["**今天做了什么**", ...workItems.map((item) => `- ${item.replace(/\r?\n/g, " ")}`)].join(
+        "\n",
+      ),
+    );
+  }
+  if (communicationItems.length > 0) {
+    blocks.push(
+      ["**沟通**", ...communicationItems.map((item) => `- ${item.replace(/\r?\n/g, " ")}`)].join(
+        "\n",
+      ),
+    );
+  }
+  return blocks.join("\n\n");
+}
+
+export function parseDailyRecapMarkdown(markdown: string): {
+  header: string;
+  sections: DailyRecapSection[];
+} {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const headerLines: string[] = [];
+  const sections: DailyRecapSection[] = [];
+  let currentDate: string | null = null;
+  let currentLines: string[] = [];
+
+  const flush = () => {
+    if (!currentDate) return;
+    sections.push({
+      date: currentDate,
+      body: currentLines.join("\n").trim(),
+    });
+    currentDate = null;
+    currentLines = [];
+  };
+
+  for (const line of lines) {
+    const m = line.match(/^##\s+(\d{4}-\d{2}-\d{2})\s*$/);
+    if (m) {
+      flush();
+      currentDate = m[1]!;
+      continue;
+    }
+    if (currentDate) {
+      currentLines.push(line);
+    } else {
+      headerLines.push(line);
+    }
+  }
+  flush();
+
+  return {
+    header: headerLines.join("\n").trim(),
+    sections,
+  };
+}
+
+/**
+ * Deterministically upsert a single day's personal work recap into a monthly file (`daily/YYYY-MM.md`):
+ * - Keeps `## YYYY-MM-DD` sections strictly newest-first (descending).
+ * - Refreshes the target date in place without duplicating it.
+ * - Preserves all other dates verbatim (including manual edits).
+ */
+export function upsertDailyRecapMarkdown(
+  existingMarkdown: string,
+  params: {
+    dateLabel: string;
+    workItems: string[];
+    communicationItems: string[];
+  },
+): {
+  markdown: string;
+  action: "inserted" | "updated" | "skipped_empty";
+} {
+  const body = renderDailyRecapBody(params);
+  if (!body) {
+    return { markdown: existingMarkdown, action: "skipped_empty" };
+  }
+
+  const parsed = parseDailyRecapMarkdown(existingMarkdown);
+  const header = parsed.header || buildDefaultDailyHeader(resolveDailyMonthKey(params.dateLabel));
+  const byDate = new Map<string, string>();
+  for (const sec of parsed.sections) {
+    if (!byDate.has(sec.date)) {
+      byDate.set(sec.date, sec.body);
+    }
+  }
+
+  const existed = byDate.has(params.dateLabel);
+  byDate.set(params.dateLabel, body);
+
+  const orderedDates = Array.from(byDate.keys()).sort((a, b) => b.localeCompare(a));
+  const parts: string[] = [header];
+  for (const date of orderedDates) {
+    const secBody = byDate.get(date) ?? "";
+    parts.push(secBody ? `## ${date}\n\n${secBody}` : `## ${date}`);
+  }
+
+  return {
+    markdown: `${parts.join("\n\n")}\n`,
+    action: existed ? "updated" : "inserted",
+  };
+}
+
 export class MemoryFiles {
   readonly paths: AssistantPaths;
 
@@ -283,5 +414,41 @@ export class MemoryFiles {
       .filter((name) => name.endsWith(".md") && name !== "INDEX.md")
       .sort()
       .map((name) => path.join(this.paths.projectsDir, name));
+  }
+
+  resolveDailyMonthPath(dateOrMonth: string): string {
+    return path.join(this.paths.dailyDir, `${resolveDailyMonthKey(dateOrMonth)}.md`);
+  }
+
+  listDailyMarkdownFiles(): string[] {
+    if (!fs.existsSync(this.paths.dailyDir)) return [];
+    return fs
+      .readdirSync(this.paths.dailyDir)
+      .filter((name) => name.endsWith(".md"))
+      .sort((a, b) => b.localeCompare(a))
+      .map((name) => path.join(this.paths.dailyDir, name));
+  }
+
+  readDailyMarkdown(dateOrMonth: string): string {
+    const filePath = this.resolveDailyMonthPath(dateOrMonth);
+    if (!fs.existsSync(filePath)) return "";
+    return fs.readFileSync(filePath, "utf8");
+  }
+
+  upsertDailyRecap(params: {
+    dateLabel: string;
+    workItems: string[];
+    communicationItems: string[];
+  }): {
+    filePath: string;
+    action: "inserted" | "updated" | "skipped_empty";
+  } {
+    const filePath = this.resolveDailyMonthPath(params.dateLabel);
+    const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+    const { markdown, action } = upsertDailyRecapMarkdown(existing, params);
+    if (action !== "skipped_empty") {
+      atomicWriteUtf8(filePath, markdown);
+    }
+    return { filePath, action };
   }
 }

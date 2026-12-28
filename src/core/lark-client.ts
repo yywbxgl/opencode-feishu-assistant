@@ -783,57 +783,6 @@ export class LarkCliClient {
     }
   }
 
-  async createWikiMarkdownDoc(params: {
-    parentNodeToken: string;
-    title: string;
-    markdown: string;
-    profile?: string;
-  }): Promise<Record<string, unknown>> {
-    const payload = await this.runJson(
-      [
-        "docs",
-        "+create",
-        "--as",
-        "user",
-        "--parent-token",
-        params.parentNodeToken,
-        "--title",
-        params.title,
-        "--doc-format",
-        "markdown",
-        "--content",
-        "-",
-      ],
-      { stdinText: params.markdown, profile: params.profile },
-    );
-    return ((payload.data ?? payload) as Record<string, unknown>);
-  }
-
-  async overwriteWikiMarkdownDoc(params: {
-    docRef: string;
-    markdown: string;
-    profile?: string;
-  }): Promise<Record<string, unknown>> {
-    const payload = await this.runJson(
-      [
-        "docs",
-        "+update",
-        "--as",
-        "user",
-        "--doc",
-        params.docRef,
-        "--command",
-        "overwrite",
-        "--doc-format",
-        "markdown",
-        "--content",
-        "-",
-      ],
-      { stdinText: params.markdown, profile: params.profile },
-    );
-    return ((payload.data ?? payload) as Record<string, unknown>);
-  }
-
   async updateInteractiveCard(params: {
     token: string;
     card: Record<string, unknown>;
@@ -974,7 +923,7 @@ export class LarkCliClient {
   }
 
   // -------------------------------------------------------------------------
-  // Docs / Wiki Operations
+  // Docs Read Operations (meeting notes)
   // -------------------------------------------------------------------------
 
   async fetchDoc(params: {
@@ -991,27 +940,6 @@ export class LarkCliClient {
     if (params.scope) args.push("--scope", params.scope);
     if (params.startBlockId) args.push("--start-block-id", params.startBlockId);
     return this.runJson(args, { profile: params.profile });
-  }
-
-  async updateDoc(params: {
-    docRef: string;
-    command: string;
-    extraArgs?: string[];
-    stdinContent?: string;
-    profile?: string;
-  }): Promise<Record<string, unknown>> {
-    const args = [
-      "docs",
-      "+update",
-      "--doc",
-      params.docRef,
-      "--command",
-      params.command,
-      "--as",
-      "user",
-      ...(params.extraArgs ?? []),
-    ];
-    return this.runJson(args, { stdinText: params.stdinContent, profile: params.profile });
   }
 
   // -------------------------------------------------------------------------

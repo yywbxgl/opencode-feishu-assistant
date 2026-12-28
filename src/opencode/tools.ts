@@ -51,7 +51,6 @@ export async function registerFeishuTools(
             : runtime.storage.listProjectBriefs().map((b) => ({
                 project: b.project,
                 title: b.title,
-                wikiUrl: b.wikiUrl,
                 lastDigestMessageTime: b.lastDigestMessageTime,
                 updatedAt: b.updatedAt,
                 payload: (() => {
@@ -66,6 +65,7 @@ export async function registerFeishuTools(
         return jsonContent({
           styleProfile: runtime.memoryFiles.loadStyleProfile(config.styleProfile),
           styleMarkdownPath: runtime.configStore.paths.stylePath,
+          dailyDir: runtime.configStore.paths.dailyDir,
           projectsDir: runtime.configStore.paths.projectsDir,
           knowledgeSources: config.knowledgeSources,
           projectBriefs: briefs,
@@ -277,7 +277,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "save_project_brief",
       description:
-        "Incrementally merge updates into a three-section living project brief in SQLite and optionally sync to personal Feishu Wiki.",
+        "Incrementally merge updates into a three-section living project brief in SQLite and materialize local Markdown (`projects/<PROJECT>.md` + `projects/INDEX.md`).",
       input: z.object({
         project: z.string().min(1),
         title: z.string().optional(),
@@ -293,8 +293,6 @@ export async function registerFeishuTools(
         upsert_milestones: z.array(MilestoneSchema).optional(),
         upsert_contacts: z.array(ContactSchema).optional(),
         last_digest_message_time: z.string().optional(),
-        sync_wiki: z.boolean().optional(),
-        update_index_page: z.boolean().optional(),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
@@ -315,8 +313,6 @@ export async function registerFeishuTools(
             upsertContacts: input.upsert_contacts,
           },
           lastDigestMessageTime: input.last_digest_message_time,
-          syncWiki: input.sync_wiki,
-          updateIndexPage: input.update_index_page,
         });
         return jsonContent({ ok: true, ...res });
       },
@@ -332,7 +328,6 @@ export async function registerFeishuTools(
           z.object({
             project: z.string().min(1),
             summary: z.string().min(1),
-            wiki_url: z.string().optional(),
           }),
         ),
         highlights: z.array(z.string()).optional(),
@@ -344,7 +339,6 @@ export async function registerFeishuTools(
           projectUpdates: input.project_updates.map((u) => ({
             project: u.project,
             summary: u.summary,
-            wikiUrl: u.wiki_url,
           })),
           highlights: input.highlights,
         });
@@ -369,12 +363,11 @@ export async function registerFeishuTools(
     editor.add({
       name: "push_personal_recap",
       description:
-        "Push Card 2 of the daily digest: a Card 2.0 personal work recap card to the user via bot, and incrementally archive the exact same recap newest-first into the configured personal daily Feishu doc.",
+        "Push Card 2 of the daily digest: a Card 2.0 personal work recap card to the user via bot, and incrementally archive the exact same recap newest-first into monthly local Markdown (`daily/YYYY-MM.md`).",
       input: z.object({
         date_label: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         work_items: z.array(z.string().min(1)).default([]).describe("Concrete work items done today (no todos/next actions)."),
         communication_items: z.array(z.string().min(1)).default([]).describe("Meaningful meetings or conversations."),
-        archive_to_doc: z.boolean().optional().describe("Incrementally archive to personalRecap.archiveDocUrl (default true)."),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
@@ -382,7 +375,6 @@ export async function registerFeishuTools(
           dateLabel: input.date_label,
           workItems: input.work_items,
           communicationItems: input.communication_items,
-          archiveToDoc: input.archive_to_doc,
         });
         return jsonContent(res);
       },

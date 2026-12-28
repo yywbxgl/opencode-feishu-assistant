@@ -111,9 +111,8 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
         "project_evening_brief",
         buildProjectEveningBriefCard({
           dateLabel: "2026-12-26",
-          projectUpdates: [{ project: "ALPHA", summary: "完成基线联调", wikiUrl: "https://example/wiki" }],
+          projectUpdates: [{ project: "ALPHA", summary: "完成基线联调" }],
           highlights: ["需关注 DoIP 超时回归"],
-          wikiIndexUrl: "https://example/index",
         }),
       ],
       [
@@ -130,7 +129,6 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
           dateLabel: "2026-12-25",
           workItems: ["审查了 PR #101"],
           communicationItems: ["参加排期会"],
-          archiveDocUrl: "https://example/daily",
         }),
       ],
       [

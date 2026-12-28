@@ -224,8 +224,6 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
       title: "Alpha Brief",
       payloadJson: JSON.stringify({ baseline: "v2.3" }),
       lastDigestMessageTime: "2026-12-20T08:00:00Z",
-      wikiNodeToken: "wikcn123",
-      wikiUrl: "https://example.feishu.cn/wiki/wikcn123",
     });
     expect(storage.getProjectBrief("alpha")?.title).toBe("Alpha Brief");
     expect(storage.listProjectBriefs()).toHaveLength(1);

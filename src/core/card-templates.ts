@@ -350,18 +350,14 @@ export function buildAtAllNoticeCard(params: {
 
 export function buildProjectEveningBriefCard(params: {
   dateLabel: string;
-  projectUpdates: Array<{ project: string; summary: string; wikiUrl?: string }>;
+  projectUpdates: Array<{ project: string; summary: string }>;
   highlights?: string[];
-  wikiIndexUrl?: string;
   emptyNote?: string;
 }): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];
 
   if (params.projectUpdates.length > 0) {
-    const lines = params.projectUpdates.map((item) => {
-      const link = item.wikiUrl ? ` [查看活文档](${item.wikiUrl})` : "";
-      return `- **${item.project}**：${item.summary}${link}`;
-    });
+    const lines = params.projectUpdates.map((item) => `- **${item.project}**：${item.summary}`);
     elements.push({
       tag: "markdown",
       content: `**项目最新进展**\n${lines.join("\n")}`,
@@ -420,17 +416,6 @@ export function buildProjectEveningBriefCard(params: {
     });
   }
 
-  if (params.wikiIndexUrl) {
-    elements.push({
-      tag: "button",
-      text: { tag: "plain_text", content: "打开项目活文档总览" },
-      type: "default",
-      width: "fill",
-      behaviors: [{ type: "open_url", default_url: params.wikiIndexUrl }],
-      margin: "0px",
-    });
-  }
-
   return {
     schema: "2.0",
     config: baseCardConfig(`[项目晚报] ${params.dateLabel}`),
@@ -458,7 +443,6 @@ export function buildPersonalRecapCard(params: {
   dateLabel: string;
   workItems: string[];
   communicationItems: string[];
-  archiveDocUrl?: string;
   emptyNote?: string;
 }): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];
@@ -537,17 +521,6 @@ export function buildPersonalRecapCard(params: {
           ],
         },
       ],
-    });
-  }
-
-  if (params.archiveDocUrl) {
-    elements.push({
-      tag: "button",
-      text: { tag: "plain_text", content: "打开个人工作日报文档" },
-      type: "default",
-      width: "fill",
-      behaviors: [{ type: "open_url", default_url: params.archiveDocUrl }],
-      margin: "0px",
     });
   }
 

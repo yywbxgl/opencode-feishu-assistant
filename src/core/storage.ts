@@ -122,8 +122,6 @@ export interface ProjectBriefRow {
   title: string;
   payloadJson: string;
   lastDigestMessageTime: string | null;
-  wikiNodeToken: string | null;
-  wikiUrl: string | null;
   updatedAt: string;
 }
 
@@ -254,8 +252,6 @@ CREATE TABLE IF NOT EXISTS project_briefs (
   title TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   last_digest_message_time TEXT,
-  wiki_node_token TEXT,
-  wiki_url TEXT,
   updated_at TEXT NOT NULL
 );
 
@@ -895,14 +891,12 @@ export class AssistantStorage {
     this.db
       .prepare(
         `INSERT INTO project_briefs
-         (project, title, payload_json, last_digest_message_time, wiki_node_token, wiki_url, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         (project, title, payload_json, last_digest_message_time, updated_at)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(project) DO UPDATE SET
            title = excluded.title,
            payload_json = excluded.payload_json,
            last_digest_message_time = COALESCE(excluded.last_digest_message_time, project_briefs.last_digest_message_time),
-           wiki_node_token = COALESCE(excluded.wiki_node_token, project_briefs.wiki_node_token),
-           wiki_url = COALESCE(excluded.wiki_url, project_briefs.wiki_url),
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -910,8 +904,6 @@ export class AssistantStorage {
         row.title,
         row.payloadJson,
         row.lastDigestMessageTime,
-        row.wikiNodeToken,
-        row.wikiUrl,
         now,
       );
     return { ...row, updatedAt: now };
@@ -919,7 +911,9 @@ export class AssistantStorage {
 
   getProjectBrief(project: string): ProjectBriefRow | null {
     const r = this.db
-      .prepare("SELECT * FROM project_briefs WHERE UPPER(project) = UPPER(?)")
+      .prepare(
+        "SELECT project, title, payload_json, last_digest_message_time, updated_at FROM project_briefs WHERE UPPER(project) = UPPER(?)",
+      )
       .get<Record<string, unknown>>(project);
     if (!r) return null;
     return {
@@ -927,23 +921,21 @@ export class AssistantStorage {
       title: String(r.title),
       payloadJson: String(r.payload_json),
       lastDigestMessageTime: r.last_digest_message_time ? String(r.last_digest_message_time) : null,
-      wikiNodeToken: r.wiki_node_token ? String(r.wiki_node_token) : null,
-      wikiUrl: r.wiki_url ? String(r.wiki_url) : null,
       updatedAt: String(r.updated_at),
     };
   }
 
   listProjectBriefs(): ProjectBriefRow[] {
     const rows = this.db
-      .prepare("SELECT * FROM project_briefs ORDER BY project ASC")
+      .prepare(
+        "SELECT project, title, payload_json, last_digest_message_time, updated_at FROM project_briefs ORDER BY project ASC",
+      )
       .all<Record<string, unknown>>();
     return rows.map((r) => ({
       project: String(r.project),
       title: String(r.title),
       payloadJson: String(r.payload_json),
       lastDigestMessageTime: r.last_digest_message_time ? String(r.last_digest_message_time) : null,
-      wikiNodeToken: r.wiki_node_token ? String(r.wiki_node_token) : null,
-      wikiUrl: r.wiki_url ? String(r.wiki_url) : null,
       updatedAt: String(r.updated_at),
     }));
   }
