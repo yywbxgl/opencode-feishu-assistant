@@ -138,9 +138,73 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     expect(cjkHits).toHaveLength(1);
     expect(cjkHits[0]?.messageId).toBe("om_new");
 
-    const pruned = storage.pruneExpiredArchiveMessages(60, Date.parse("2026-12-26T00:00:00Z"));
+    const nowMs = Date.parse("2026-12-26T00:00:00Z");
+    const usedBytes = storage.getUsedDatabaseBytes();
+    expect(usedBytes).toBeGreaterThan(0);
+
+    // Dual-condition gate: even though om_old is > 180 days old, DB is under maxDbBytes so nothing is pruned
+    expect(
+      storage.pruneExpiredArchiveMessages(180, {
+        maxDbBytes: usedBytes + 1024 * 1024,
+        nowMs,
+      }),
+    ).toBe(0);
+    expect(storage.searchArchiveMessages({ project: "ALPHA" })).toHaveLength(2);
+
+    // When DB exceeds maxDbBytes, only expired messages older than retentionDays are pruned; recent ones remain protected
+    const pruned = storage.pruneExpiredArchiveMessages(180, {
+      maxDbBytes: 1,
+      nowMs,
+    });
     expect(pruned).toBe(1);
-    expect(storage.searchArchiveMessages({ project: "ALPHA" })).toHaveLength(1);
+    const remaining = storage.searchArchiveMessages({ project: "ALPHA" });
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.messageId).toBe("om_new");
+  });
+
+  it("stops batch pruning once active DB usage drops below maxDbBytes", () => {
+    const storage = makeStorage();
+    const nowMs = Date.parse("2026-12-26T00:00:00Z");
+    const baseOldMs = Date.parse("2025-01-01T00:00:00Z");
+    const payload = "x".repeat(1200);
+
+    // Insert 80 expired messages spread across consecutive days so they occupy multiple SQLite pages
+    const batch = Array.from({ length: 80 }, (_, idx) => {
+      const ts = baseOldMs + idx * 24 * 3600 * 1000;
+      return {
+        messageId: `om_batch_${String(idx).padStart(3, "0")}`,
+        chatId: "oc_proj",
+        chatName: "Core Dev",
+        project: "ALPHA",
+        senderId: "ou_1",
+        senderName: "Bob",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(ts).toISOString(),
+        createTimeMs: ts,
+        threadId: null,
+        content: `Historical log #${idx} ${payload}`,
+        appLink: "",
+      };
+    });
+    storage.upsertArchiveMessages(batch);
+
+    const beforeBytes = storage.getUsedDatabaseBytes();
+    const targetBytes = Math.floor(beforeBytes * 0.7);
+    const deleted = storage.pruneExpiredArchiveMessages(180, {
+      maxDbBytes: targetBytes,
+      nowMs,
+      batchSize: 10,
+    });
+
+    expect(deleted).toBeGreaterThan(0);
+    expect(deleted).toBeLessThan(80);
+    expect(storage.getUsedDatabaseBytes()).toBeLessThanOrEqual(targetBytes);
+
+    // Verify oldest messages were deleted first while newer expired ones were retained
+    const kept = storage.searchArchiveMessages({ project: "ALPHA", limit: 100 });
+    expect(kept.some((m) => m.messageId === "om_batch_000")).toBe(false);
+    expect(kept.some((m) => m.messageId === "om_batch_079")).toBe(true);
   });
 
   it("manages style proposals and project briefs", () => {

@@ -75,7 +75,10 @@ export const ArchiveModuleSchema = z.object({
   syncCron: z.string().min(1).default("*/15 * * * *"),
   timezone: z.string().min(1).default("Asia/Shanghai"),
   maxPagesPerChat: z.number().int().min(1).max(20).default(3),
-  retentionDays: z.number().int().min(7).max(365).default(60),
+  /** Minimum retention protection window in days; messages newer than this are never pruned */
+  retentionDays: z.number().int().min(7).max(3650).default(180),
+  /** Soft database size watermark in MB; expired messages older than retentionDays are only pruned when active DB usage exceeds this threshold */
+  maxDbSizeMb: z.number().int().min(10).max(10240).default(400),
   initialLookbackHours: z.number().int().min(1).max(720).default(72),
   noiseFilterEnabled: z.boolean().default(true),
   /** Specific group chatIds (`oc_xxx`) to ignore even if present in a watched Feishu tag or shortcut */

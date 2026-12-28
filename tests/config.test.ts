@@ -18,6 +18,8 @@ describe("Config schema & ConfigStore", () => {
     expect(cfg.version).toBe(2);
     expect(cfg.modules.inbox.enabled).toBe(true);
     expect(cfg.modules.archive.enabled).toBe(false);
+    expect(cfg.modules.archive.retentionDays).toBe(180);
+    expect(cfg.modules.archive.maxDbSizeMb).toBe(400);
     expect(cfg.modules.dailyDigest.enabled).toBe(false);
     expect(cfg.modules.dailyDigest.projectBrief.pushEveningCard).toBe(true);
     expect(cfg.modules.dailyDigest.personalRecap.pushMarkdownMessage).toBe(true);

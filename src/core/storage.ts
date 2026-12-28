@@ -792,8 +792,58 @@ export class AssistantStorage {
     return rows.map(mapRow);
   }
 
-  pruneExpiredArchiveMessages(retentionDays: number, nowMs = Date.now()): number {
+  getUsedDatabaseBytes(): number {
+    const pageSize = Number(
+      (this.db.prepare("PRAGMA page_size").get() as Record<string, unknown> | undefined)?.page_size ?? 4096,
+    );
+    const pageCount = Number(
+      (this.db.prepare("PRAGMA page_count").get() as Record<string, unknown> | undefined)?.page_count ?? 0,
+    );
+    const freelistCount = Number(
+      (this.db.prepare("PRAGMA freelist_count").get() as Record<string, unknown> | undefined)?.freelist_count ?? 0,
+    );
+    return Math.max(0, pageCount - freelistCount) * pageSize;
+  }
+
+  /**
+   * Prune archived messages older than `retentionDays`.
+   * When `maxDbBytes` is provided, pruning is gated by active SQLite page usage
+   * (`(page_count - freelist_count) * page_size`) and deletes oldest expired
+   * messages in batches until usage drops to or below `maxDbBytes` (never touching
+   * messages inside the `retentionDays` protection window).
+   */
+  pruneExpiredArchiveMessages(
+    retentionDays: number,
+    opts?: { maxDbBytes?: number; nowMs?: number; batchSize?: number },
+  ): number {
+    const nowMs = opts?.nowMs ?? Date.now();
     const cutoffMs = nowMs - retentionDays * 24 * 60 * 60 * 1000;
+    const maxDbBytes = opts?.maxDbBytes;
+
+    if (maxDbBytes !== undefined && maxDbBytes > 0) {
+      if (this.getUsedDatabaseBytes() <= maxDbBytes) {
+        return 0;
+      }
+      const batchSize = Math.max(1, opts?.batchSize ?? 500);
+      const deleteBatchStmt = this.db.prepare(
+        `DELETE FROM chat_archive_messages
+         WHERE message_id IN (
+           SELECT message_id
+           FROM chat_archive_messages
+           WHERE create_time_ms > 0 AND create_time_ms < ?
+           ORDER BY create_time_ms ASC
+           LIMIT ?
+         )`,
+      );
+      let totalDeleted = 0;
+      while (this.getUsedDatabaseBytes() > maxDbBytes) {
+        const res = deleteBatchStmt.run(cutoffMs, batchSize);
+        if (res.changes === 0) break;
+        totalDeleted += res.changes;
+      }
+      return totalDeleted;
+    }
+
     const res = this.db
       .prepare("DELETE FROM chat_archive_messages WHERE create_time_ms > 0 AND create_time_ms < ?")
       .run(cutoffMs);
@@ -995,9 +1045,11 @@ export class AssistantStorage {
         .prepare("SELECT COUNT(*) AS cnt FROM style_proposals WHERE status = 'pending'")
         .get<{ cnt: number }>()?.cnt ?? 0,
     );
+    const dbUsedMb = Number((this.getUsedDatabaseBytes() / (1024 * 1024)).toFixed(2));
     return {
       dbPath: this.dbPath,
       driver: this.db.driver,
+      dbUsedMb,
       pollCursor: this.getKv("poll_cursor_iso"),
       pendingDrafts,
       sentDrafts,

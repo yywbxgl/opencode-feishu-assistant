@@ -257,7 +257,9 @@ export class ArchiveService {
 
     let prunedExpired = 0;
     if (opts?.pruneExpired ?? true) {
-      prunedExpired = this.storage.pruneExpiredArchiveMessages(archiveCfg.retentionDays);
+      prunedExpired = this.storage.pruneExpiredArchiveMessages(archiveCfg.retentionDays, {
+        maxDbBytes: archiveCfg.maxDbSizeMb * 1024 * 1024,
+      });
     }
 
     return {

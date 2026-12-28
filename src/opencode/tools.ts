@@ -424,6 +424,8 @@ export async function registerFeishuTools(
               includeShortcuts: config.modules.archive.feedTags.includeShortcuts,
               excludeTags: config.modules.archive.feedTags.excludeTags,
               excludeChatIds: config.modules.archive.excludeChatIds,
+              retentionDays: config.modules.archive.retentionDays,
+              maxDbSizeMb: config.modules.archive.maxDbSizeMb,
             },
             dailyDigest: {
               enabled: config.modules.dailyDigest.enabled,
