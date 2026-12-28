@@ -47,7 +47,7 @@ function createFakeRuntime(homeDir: string, runner: LarkCommandRunner) {
   const memoryFiles = new MemoryFiles(configStore.paths);
   const storage = new AssistantStorage(configStore.paths.dbPath);
   const logger = createLogger("test-tools");
-  const lark = new LarkCliClient({ cliPath: "/nonexistent/lark-cli" }, { runner, logger });
+  const lark = new LarkCliClient({ cliPath: process.execPath }, { runner, logger });
   const scheduler = new AssistantScheduler(storage, { logger });
   const cardRouter = new CardActionRouter(storage, lark, { selfOpenId: "ou_me", logger });
   const botRouter = new BotMessageRouter(storage, lark, { selfOpenId: "ou_me", logger });

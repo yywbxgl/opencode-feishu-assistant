@@ -225,4 +225,13 @@ describe("LarkCliClient", () => {
     await client.runJson(["auth", "status"]);
     expect(observedArgs[0]?.slice(0, 2)).toEqual(["--profile", "corp"]);
   });
+
+  it("fails closed when an explicit cliPath does not exist instead of falling back to host PATH", async () => {
+    const { resolveLarkCliPath } = await import("../src/core/lark-client.js");
+    expect(() => resolveLarkCliPath("/nonexistent/explicit-lark-cli")).toThrow(LarkCliError);
+    expect(() => resolveLarkCliPath("/nonexistent/explicit-lark-cli")).toThrow(
+      /Configured `lark\.cliPath` could not be located/,
+    );
+    expect(resolveLarkCliPath(process.execPath)).toBe(process.execPath);
+  });
 });

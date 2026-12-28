@@ -148,8 +148,26 @@ export function toLarkIso(input: string | number | Date): string {
 }
 
 export function resolveLarkCliPath(explicitPath?: string): string {
+  const explicit = explicitPath?.trim();
+  if (explicit) {
+    if (fs.existsSync(explicit)) {
+      return explicit;
+    }
+    if (!explicit.includes("/") && !explicit.includes("\\")) {
+      const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+      for (const dir of pathDirs) {
+        const full = path.join(dir, explicit);
+        if (fs.existsSync(full)) {
+          return full;
+        }
+      }
+    }
+    throw new LarkCliError(
+      `Configured \`lark.cliPath\` could not be located: ${explicit}. Update \`lark.cliPath\` or unset it to auto-detect \`lark-cli\`.`,
+    );
+  }
+
   const candidates = [
-    explicitPath,
     process.env.LARK_CLI_PATH,
     path.join(os.homedir(), ".local", "bin", "lark-cli"),
     "/usr/local/bin/lark-cli",
