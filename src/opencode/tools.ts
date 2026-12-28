@@ -608,5 +608,44 @@ export async function registerFeishuTools(
         return jsonContent({ ok: result.status !== "error", result });
       },
     });
+
+    editor.add({
+      name: "run_smoke",
+      description:
+        "Run an isolated end-to-end smoke test (auth, Feed Tags, bounded archive + FTS5, read-only inbox poll, personal recap evidence, style/Markdown/Card 2.0 validation, L1 model probe, optional owner-only Dry-Run smoke cards & live router check). Never touches real SQLite/STYLE.md and never sends external messages.",
+      input: z.object({
+        send_cards: z
+          .boolean()
+          .optional()
+          .describe("Push 3 labeled [Smoke Test] Card 2.0 cards to owner's Bot DM for live Dry-Run callback check (default true)."),
+        max_chats: z
+          .number()
+          .int()
+          .min(0)
+          .max(10)
+          .optional()
+          .describe("Max Feed-Tag chats to sync into isolated temp SQLite (default 2, 0 to skip)."),
+        date_label: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("Optional YYYY-MM-DD date for personal recap evidence check."),
+        check_cognition: z
+          .boolean()
+          .optional()
+          .describe("Probe live L1 stateless structured generation (default true)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const report = await runtime.smoke.run({
+          sendCards: input.send_cards ?? true,
+          maxChats: input.max_chats ?? 2,
+          dateLabel: input.date_label,
+          checkCognition: input.check_cognition ?? true,
+          checkLiveRouters: true,
+        });
+        return jsonContent(report);
+      },
+    });
   });
 }

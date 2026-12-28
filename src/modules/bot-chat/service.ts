@@ -26,6 +26,11 @@ const BotChatRouteSchema = z.object({
 export interface BotChatJobRunner {
   runJob(jobId: "inbox-poll" | "archive-sync" | "daily-digest" | "style-review", arg?: string): Promise<string>;
   getStatusSummary(): Promise<string>;
+  runSmokeTest?(opts?: {
+    sendCards?: boolean;
+    maxChats?: number;
+    dateLabel?: string;
+  }): Promise<string>;
 }
 
 function extractSearchQuery(text: string): string {
@@ -202,6 +207,7 @@ export class BotChatService {
         "- 巡检 / triage：立即巡检一次收件箱",
         "- 晚报 [YYYY-MM-DD] / digest：立即生成每日双轨晚报",
         "- 风格 / style：立即运行回复风格与记忆复盘",
+        "- 冒烟 / smoke：一键端到端冒烟自检（默认推送 Dry-Run 演练卡片验证实时回调，加“只读”可不发卡）",
         "- 回复任意待审批卡片（或说“把刚才的草稿改委婉一点”）：直接重写并推送新审批卡",
         "- 回复任意深度调研结论：直接续接原 OpenCode 会话继续追问",
         "- 直接发自然语言问题：检索本地项目群记忆 / 活文档，复杂问题自动转交 OpenCode 深度调研并推送到手机 App",
@@ -276,6 +282,30 @@ export class BotChatService {
         await this.replyToOwner(msg, replyKey);
       }
       return { ok: !/^error:/i.test(out.trim()), replyText: msg ?? undefined };
+    }
+
+    const smokeMatch = text.match(/^(?:smoke|冒烟测试|冒烟|自检)(?:\s+(.*))?$/i);
+    if (smokeMatch) {
+      if (!this.jobRunner?.runSmokeTest) {
+        const msg = "冒烟测试失败：当前运行时未挂载冒烟测试器。";
+        await this.replyToOwner(msg, replyKey);
+        return { ok: false, replyText: msg };
+      }
+      const extra = (smokeMatch[1] ?? "").trim();
+      const sendCards = !/(?:--no-cards|no-cards|只读|不发卡)/i.test(extra);
+      const dateMatch = extra.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+      try {
+        const reportText = await this.jobRunner.runSmokeTest({
+          sendCards,
+          dateLabel: dateMatch?.[1],
+        });
+        await this.replyToOwner(reportText, replyKey);
+        return { ok: !reportText.includes("存在失败项"), replyText: reportText };
+      } catch (err) {
+        const errMsg = `冒烟测试失败：${err instanceof Error ? err.message : String(err)}`;
+        await this.replyToOwner(errMsg, replyKey);
+        return { ok: false, replyText: errMsg };
+      }
     }
 
     // 2. Direct reply to a draft card -> rewrite if pending; or reply to a prior L2 session message -> continue session

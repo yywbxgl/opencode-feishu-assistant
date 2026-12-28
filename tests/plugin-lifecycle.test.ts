@@ -182,8 +182,8 @@ describe("Plugin Top-Level Entrypoint & Lifecycle (src/index.ts)", () => {
 
     // 1. Verify OpenCode registrations
     expect(agents.has(FEISHU_ASSISTANT_AGENT)).toBe(true);
-    expect(tools.size).toBe(17);
-    expect(commands.size).toBe(5);
+    expect(tools.size).toBe(18);
+    expect(commands.size).toBe(6);
     expect(subscribedEvents).toContain("session.execution.failed");
 
     // 2. Wait for background Leader startup (scheduler + cardRouter + botRouter)

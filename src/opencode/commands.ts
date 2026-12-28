@@ -77,6 +77,29 @@ export async function registerFeishuCommands(
         await ctx.session.prompt({ ...prompt, sessionID, text, delivery });
       },
     });
+
+    editor.add({
+      name: "feishu-smoke",
+      description: "Run an isolated end-to-end smoke test (default includes owner-only Dry-Run smoke cards + live callback verification).",
+      execute: async ({ sessionID, prompt, delivery }) => {
+        const extra = prompt.text.trim();
+        const noCards = /(?:--no-cards|no-cards|只读|不发卡)/i.test(extra);
+        const dateMatch = extra.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+        const argsDesc = [
+          `send_cards: ${!noCards}`,
+          ...(dateMatch ? [`date_label: "${dateMatch[1]}"`] : []),
+        ].join(", ");
+        const text = [
+          `请调用 \`feishu.run_smoke\`（参数：{ ${argsDesc} }）执行一次全链路端到端冒烟自检，并用简洁的中文表格汇报每一步结果（PASS/WARN/FAIL 及耗时）。`,
+          !noCards
+            ? "若推送了 `[Smoke Test]` 演练卡片，请在总结里提醒我可以直接在飞书点击卡片按钮验证实时回调（Dry-Run 绝不外发、不改配置）。"
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        await ctx.session.prompt({ ...prompt, sessionID, text, delivery });
+      },
+    });
   });
 
   runtime.logger.debug("Registered OpenCode V2 slash commands");

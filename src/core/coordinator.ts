@@ -6,6 +6,7 @@ import { ArchiveService } from "../modules/archive/service.js";
 import { BotChatService } from "../modules/bot-chat/service.js";
 import { DailyDigestService } from "../modules/daily-digest/service.js";
 import { InboxService } from "../modules/inbox/service.js";
+import { formatSmokeReportText, SmokeTestService } from "../modules/smoke/service.js";
 import { StyleReviewService } from "../modules/style-review/service.js";
 import { BackgroundSessionMonitor } from "../opencode/session-monitor.js";
 import { BotMessageRouter } from "./bot-router.js";
@@ -39,6 +40,7 @@ export interface AssistantRuntime {
   readonly dailyDigest: DailyDigestService;
   readonly styleReview: StyleReviewService;
   readonly botChat: BotChatService;
+  readonly smoke: SmokeTestService;
   readonly sessionMonitor: BackgroundSessionMonitor;
   readonly logger: Logger;
   isLeader(): boolean;
@@ -84,6 +86,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
   readonly dailyDigest: DailyDigestService;
   readonly styleReview: StyleReviewService;
   readonly botChat: BotChatService;
+  readonly smoke: SmokeTestService;
   readonly sessionMonitor: BackgroundSessionMonitor;
   readonly logger: Logger;
 
@@ -144,8 +147,19 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       styleReview: this.styleReview,
       logger: this.logger.child("bot-chat"),
     });
+    this.smoke = new SmokeTestService(this.lark, {
+      logger: this.logger.child("smoke"),
+      hooks: {
+        getCognition: () => this.cognitiveRuntime,
+        isLeader: () => this.leader,
+        isCardRouterRunning: () => this.cardRouter.isRunning(),
+        getBotRouterStatus: () => this.botRouter.getStatus(),
+        getTimezone: () => this.getConfig().timezone,
+      },
+    });
 
-    // Wire built-in interactive card handlers & bidirectional bot DM handler
+    // Wire built-in interactive card handlers, smoke Dry-Run interceptor & bidirectional bot DM handler
+    this.smoke.registerCardInterceptor(this.cardRouter);
     this.inbox.registerCardHandlers(this.cardRouter);
     this.styleReview.registerCardHandlers(this.cardRouter);
     this.botChat.registerHandler(this.botRouter);
@@ -159,6 +173,16 @@ class AssistantRuntimeImpl implements AssistantRuntime {
             return `error: ${run.error || "unknown error"}`;
           }
           return run.summary || run.status;
+        },
+        runSmokeTest: async (opts) => {
+          const report = await this.smoke.run({
+            sendCards: opts?.sendCards ?? true,
+            checkCognition: true,
+            checkLiveRouters: true,
+            maxChats: opts?.maxChats ?? 2,
+            dateLabel: opts?.dateLabel,
+          });
+          return formatSmokeReportText(report);
         },
         getStatusSummary: async () => {
           const cfg = this.getConfig();

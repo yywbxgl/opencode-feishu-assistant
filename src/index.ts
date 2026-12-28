@@ -85,6 +85,17 @@ export {
   StyleChangeSchema,
   StyleReviewService,
 } from "./modules/style-review/service.js";
+export {
+  formatSmokeReportText,
+  makeSmokeDraftRecord,
+  SmokeTestService,
+} from "./modules/smoke/service.js";
+export type {
+  SmokeStepResult,
+  SmokeStepStatus,
+  SmokeTestOptions,
+  SmokeTestReport,
+} from "./modules/smoke/service.js";
 export { buildAssistantPermissions, FEISHU_ASSISTANT_AGENT } from "./opencode/agents.js";
 export {
   createOpenCodeCognitiveRuntime,

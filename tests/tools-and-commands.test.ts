@@ -18,6 +18,7 @@ import { ArchiveService } from "../src/modules/archive/service.js";
 import { BotChatService } from "../src/modules/bot-chat/service.js";
 import { DailyDigestService } from "../src/modules/daily-digest/service.js";
 import { InboxService } from "../src/modules/inbox/service.js";
+import { SmokeTestService } from "../src/modules/smoke/service.js";
 import { StyleReviewService } from "../src/modules/style-review/service.js";
 import { registerFeishuCommands } from "../src/opencode/commands.js";
 import { BackgroundSessionMonitor } from "../src/opencode/session-monitor.js";
@@ -68,6 +69,7 @@ function createFakeRuntime(homeDir: string, runner: LarkCommandRunner) {
     styleReview,
     logger,
   });
+  const smoke = new SmokeTestService(lark, { logger });
   const sessionMonitor = new BackgroundSessionMonitor(lark, { logger });
 
   let cog: CognitiveRuntime | null = null;
@@ -111,6 +113,7 @@ function createFakeRuntime(homeDir: string, runner: LarkCommandRunner) {
     dailyDigest,
     styleReview,
     botChat,
+    smoke,
     sessionMonitor,
     logger,
     isLeader: () => true,
@@ -221,6 +224,7 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
       "get_status",
       "update_config",
       "run_job",
+      "run_smoke",
     ].sort();
 
     expect(Array.from(tools.keys()).sort()).toEqual(expectedToolNames);
@@ -631,6 +635,7 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     expect(Array.from(commands.keys()).sort()).toEqual([
       "feishu-digest",
       "feishu-init",
+      "feishu-smoke",
       "feishu-status",
       "feishu-style",
       "feishu-triage",
@@ -675,5 +680,12 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
       prompt: { text: "" },
     });
     expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("style-review");
+
+    await commands.get("feishu-smoke")!.execute({
+      sessionID: "ses_6",
+      prompt: { text: "" },
+    });
+    expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("feishu.run_smoke");
+    expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("send_cards: true");
   });
 });

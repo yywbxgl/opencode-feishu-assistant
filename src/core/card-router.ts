@@ -29,6 +29,11 @@ export type CardActionHandler = (
   event: CardCallbackEvent,
 ) => Promise<CardActionResult> | CardActionResult;
 
+export type CardActionInterceptor = (
+  actionKey: string,
+  event: CardCallbackEvent,
+) => Promise<CardActionResult | null> | CardActionResult | null;
+
 function parseJsonObject(raw: unknown): Record<string, unknown> {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     return raw as Record<string, unknown>;
@@ -75,6 +80,7 @@ export function resolveCardActionKey(event: CardCallbackEvent): string | null {
 
 export class CardActionRouter {
   private readonly handlers = new Map<string, CardActionHandler>();
+  private readonly interceptors: CardActionInterceptor[] = [];
   private readonly storage: AssistantStorage;
   private readonly lark: LarkCliClient;
   private readonly logger: Logger;
@@ -99,6 +105,10 @@ export class CardActionRouter {
     this.handlers.set(actionKey, handler);
   }
 
+  registerInterceptor(interceptor: CardActionInterceptor): void {
+    this.interceptors.push(interceptor);
+  }
+
   async handleRawEvent(
     raw: Record<string, unknown>,
     overrideSelfOpenId?: string,
@@ -121,21 +131,29 @@ export class CardActionRouter {
       return { ok: true, ignored: true, reason: "duplicate_event" };
     }
 
-    // Guardrail 3: Route to registered domain handler
+    // Guardrail 3: Route to registered interceptors (e.g. Dry-Run smoke cards) or domain handler
     const actionKey = resolveCardActionKey(event);
     if (!actionKey) {
       return { ok: true, ignored: true, reason: "unrecognized_action" };
     }
 
-    const handler = this.handlers.get(actionKey);
-    if (!handler) {
-      this.logger.info("No handler registered for card action", { actionKey });
-      return { ok: true, ignored: true, reason: "unhandled_action", action: actionKey };
-    }
-
-    let result: CardActionResult;
+    let result: CardActionResult | null = null;
     try {
-      result = await handler(event);
+      for (const interceptor of this.interceptors) {
+        const intercepted = await interceptor(actionKey, event);
+        if (intercepted !== null) {
+          result = intercepted;
+          break;
+        }
+      }
+      if (result === null) {
+        const handler = this.handlers.get(actionKey);
+        if (!handler) {
+          this.logger.info("No handler registered for card action", { actionKey });
+          return { ok: true, ignored: true, reason: "unhandled_action", action: actionKey };
+        }
+        result = await handler(event);
+      }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       this.logger.error("Card action handler threw an error", {
