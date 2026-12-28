@@ -177,14 +177,14 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
         ]),
       ],
       [
-        "style_proposal_with_memory_dreaming",
+        "style_proposal_with_brief_cleanup",
         buildStyleProposalCard(SAMPLE_PROPOSAL, [
           {
             id: "chg_1",
-            type: "memory_person_upsert",
+            type: "contact_preference_upsert",
             key: "王工",
-            value: "网关组接口人",
-            description: "补充协作人脉",
+            value: "网关组接口人，直接给结论",
+            description: "补充联系人偏好",
           },
           {
             id: "chg_2",

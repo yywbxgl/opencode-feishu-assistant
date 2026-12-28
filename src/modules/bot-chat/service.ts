@@ -386,7 +386,6 @@ export class BotChatService {
         replyText: d.replyText,
       }));
       const styleMd = this.memoryFiles.readStyleMarkdown();
-      const personalMemoryPrompt = this.memoryFiles.formatPersonalMemoryForPrompt();
 
       const prompt = [
         "你是用户的私人飞书助理（运行在用户本人的 OpenCode 上）。用户刚在飞书机器人私聊里给你发来一条消息。",
@@ -448,7 +447,6 @@ export class BotChatService {
             ]
           : []),
         `本地项目活文档摘要：${JSON.stringify(projectBriefs)}`,
-        ...(personalMemoryPrompt ? [`个人长期记忆（MEMORY.md）：\n${personalMemoryPrompt}`] : []),
         `当前 STYLE.md 节选：${styleMd.slice(0, 1000)}`,
         "",
         '输出 JSON：{ "action": "answer"|"rewrite_draft"|"deep_research", "reply": "action=answer时的直接中文回复", "rewriteInstruction": "action=rewrite_draft时的改写指令", "researchGoal": "action=deep_research时的调研目标" }',

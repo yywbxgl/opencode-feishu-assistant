@@ -649,10 +649,7 @@ const STYLE_TYPE_LABELS: Record<string, string> = {
   l0_ignore_rule_add: "L0忽略规则",
   tone_update: "整体语气",
   max_reply_sentences_update: "最大句数",
-  memory_role_add: "长期记忆·角色",
-  memory_person_upsert: "长期记忆·人脉",
-  memory_ignore_add: "长期记忆·忽略",
-  project_brief_prune_risk: "项目记忆清理",
+  project_brief_prune_risk: "项目活文档清理",
 };
 
 function formatStyleChangeTitlePlain(c: StyleProposalCardChange): string {
@@ -809,14 +806,12 @@ export function buildStyleProposalCard(
     }
   });
 
-  const hasMemoryOrBriefChanges = changes.some(
-    (c) => c.type.startsWith("memory_") || c.type === "project_brief_prune_risk",
-  );
-  const submitLabel = hasMemoryOrBriefChanges
-    ? "采纳已勾选项（写入 STYLE.md / MEMORY.md）"
+  const hasBriefCleanup = changes.some((c) => c.type === "project_brief_prune_risk");
+  const submitLabel = hasBriefCleanup
+    ? "采纳已勾选项（更新 STYLE.md / 项目活文档）"
     : "采纳已勾选项（写入 STYLE.md）";
-  const cardTitle = hasMemoryOrBriefChanges
-    ? "风格与长期记忆进化提案"
+  const cardTitle = hasBriefCleanup
+    ? "个人回复风格与活文档整理提案"
     : "个人回复风格进化提案";
 
   formElements.push({

@@ -46,8 +46,8 @@ A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches u
 - 🌙 **Two Clean Daily Digests Every Evening**
   Delivers two separate evening summaries to your Feishu: a **Project Progress Digest** (saved to local `projects/*.md`) and a **Personal Work Recap** (archived newest-first in monthly `daily/YYYY-MM.md`) built from what you actually sent and meetings you actually attended — factual, concise, and free of nagging to-do lists.
 
-- ✨ **Learns Your Style & Personal Memory Over Time (Weekly Dreaming)**
-  Each week, reviews your real replies, draft edits/rejections, and project briefs in a single checklist card (zero extra notifications) to propose updates to `STYLE.md`, long-term personal memory (`MEMORY.md`), and stale project risk cleanups. Keep what you like, uncheck the rest, and apply in one click.
+- ✨ **Learns Your Writing Style & Keeps Project Briefs Tidy**
+  Each week, reviews your real replies, draft edits/rejections, and project briefs in a single checklist card (zero extra notifications) to propose updates to `STYLE.md` and prune stale project risks from `projects/*.md`. Keep what you like, uncheck the rest, and apply in one click.
 
 - ⚡ **3-Tier Cognition & OpenCode Mobile Push**
   Uses OpenCode V2's native stateless generation (`experimental.generate`) for fast, session-free daily digests, style reviews, and simple inbox replies — only spawning full research sessions for complex technical investigations, paired with native **OpenCode Mobile App push notifications**.
@@ -56,7 +56,7 @@ A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches u
   Chat directly with your Feishu Bot from your phone to run quick commands (`help`, `status`, `drafts`, `triage`, `digest`, `style`), reply to any approval card to rewrite a draft on the spot, hold multi-turn follow-up conversations over local group memory, or quote-reply to any deep-research summary to resume the exact same OpenCode session. Strictly fail-closed to your own `open_id` in P2P DMs.
 
 - 📝 **Markdown-First Local Memory**
-  Human-editable `STYLE.md`, `MEMORY.md`, `daily/YYYY-MM.md`, and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — zero external Wiki setup required, cross-platform pure TypeScript with zero native build tools.
+  Human-editable `STYLE.md`, `daily/YYYY-MM.md`, and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — zero external Wiki setup required, cross-platform pure TypeScript with zero native build tools.
 
 ---
 
@@ -118,14 +118,14 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
 | `/feishu-status` | View assistant health, enabled modules, and recent runs |
 | `/feishu-triage` | Check your inbox and draft replies right now |
 | `/feishu-digest` | Generate today's project & personal digest now (supports `YYYY-MM-DD`) |
-| `/feishu-style` | Run a weekly style, `MEMORY.md`, and project-brief cleanup review and send a checklist card |
+| `/feishu-style` | Run a weekly style and stale project-brief cleanup review and send a checklist card |
 
 ---
 
 ## Privacy & Local Data
 
 - **Your data stays local:** Personal settings and local chat cache live exclusively in `~/.config/opencode-feishu-assistant/` (customizable via `FEISHU_ASSISTANT_HOME`), completely separate from the plugin package.
-- **No silent actions:** External messages are never sent by the AI directly, and `STYLE.md` / `MEMORY.md` are never overwritten without your confirmation.
+- **No silent actions:** External messages are never sent by the AI directly, and `STYLE.md` is never overwritten without your confirmation.
 - **Configurable research access:** By default, the assistant can inspect your local repos and dev tools to give accurate answers; you can restrict it to read-only or specific directories anytime in `config.json`.
 
 ---

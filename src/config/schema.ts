@@ -122,15 +122,6 @@ export const StyleProfileSchema = z.object({
   signOff: z.string().default(""),
 });
 
-export const PersonalMemorySchema = z.object({
-  /** Owner's role, domain, and durable focus areas (concise bullets) */
-  roleAndFocus: z.array(z.string()).default([]),
-  /** Key collaborators / stakeholders -> role & collaboration context */
-  people: z.record(z.string(), z.string()).default({}),
-  /** Explicit low-signal / noise topics or message patterns the user wants skipped */
-  ignorePatterns: z.array(z.string()).default([]),
-});
-
 export const AssistantPermissionsSchema = z.object({
   /**
    * Permission mode for the unified `feishu-assistant` agent:
@@ -191,7 +182,6 @@ export const AssistantConfigSchema = z.object({
 
 export type AssistantConfig = z.infer<typeof AssistantConfigSchema>;
 export type StyleProfile = z.infer<typeof StyleProfileSchema>;
-export type PersonalMemory = z.infer<typeof PersonalMemorySchema>;
 export type KnowledgeSources = z.infer<typeof KnowledgeSourcesSchema>;
 export type AssistantPermissionsConfig = z.infer<typeof AssistantPermissionsSchema>;
 
@@ -201,8 +191,4 @@ export function createDefaultConfig(): AssistantConfig {
 
 export function createDefaultStyleProfile(): StyleProfile {
   return StyleProfileSchema.parse({});
-}
-
-export function createDefaultPersonalMemory(): PersonalMemory {
-  return PersonalMemorySchema.parse({});
 }

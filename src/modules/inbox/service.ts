@@ -871,7 +871,6 @@ export class InboxService {
     // L1 Smart Pre-Triage Router (one decision per conversation batch to prevent fragmented cards)
     if (cognition.hasStatelessGeneration()) {
       const style = this.memoryFiles.loadStyleProfile();
-      const personalMemoryPrompt = this.memoryFiles.formatPersonalMemoryForPrompt();
       const fastModel = config.runtime.fastModel || config.runtime.model;
       const projectBriefSummaries = this.storage.listProjectBriefs().map((b) => ({
         project: b.project,
@@ -938,7 +937,6 @@ export class InboxService {
               glossary: style.glossary,
               contactPreferences: style.contactPreferences,
             })}`,
-            ...(personalMemoryPrompt ? [`个人长期记忆（MEMORY.md）：\n${personalMemoryPrompt}`] : []),
             `已知本地代码库：${JSON.stringify(config.knowledgeSources.localCodebases.map((c) => ({ name: c.name, keywords: c.keywords })))}`,
             `已沉淀项目活文档：${JSON.stringify(projectBriefSummaries)}`,
             "",

@@ -2,14 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PersonalMemorySchema, StyleProfileSchema } from "../src/config/schema.js";
+import { StyleProfileSchema } from "../src/config/schema.js";
 import { resolveAssistantPaths } from "../src/config/store.js";
 import {
   MemoryFiles,
   parseDailyRecapMarkdown,
-  parsePersonalMemoryMarkdown,
   parseStyleMarkdown,
-  renderPersonalMemoryMarkdown,
   renderStyleMarkdown,
   upsertDailyRecapMarkdown,
 } from "../src/core/memory-files.js";
@@ -162,39 +160,5 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
       communicationItems: [],
     });
     expect(skipped.action).toBe("skipped_empty");
-  });
-
-  it("round-trips PersonalMemory through MEMORY.md and keeps prompt injection empty when unset", () => {
-    const home = makeTmpHome();
-    const paths = resolveAssistantPaths(home);
-    const mem = new MemoryFiles(paths);
-
-    // Loading without explicit bootstrap should not create an empty MEMORY.md or inject prompt noise
-    expect(fs.existsSync(paths.memoryPath)).toBe(false);
-    const empty = mem.loadPersonalMemory();
-    expect(empty).toEqual({ roleAndFocus: [], people: {}, ignorePatterns: [] });
-    expect(fs.existsSync(paths.memoryPath)).toBe(false);
-    expect(mem.formatPersonalMemoryForPrompt()).toBe("");
-
-    const sample = PersonalMemorySchema.parse({
-      roleAndFocus: ["负责诊断中间件与 OTA 稳定性", "关注 DoIP 协议栈演进"],
-      people: {
-        "王工": "网关组负责人 | 联调接口人",
-        "李总": "部门总监，汇报以结论和风险为主",
-      },
-      ignorePatterns: ["行政群接龙与拼车消息", "CI 定时构建例行播报"],
-    });
-
-    const md = renderPersonalMemoryMarkdown(sample);
-    expect(parsePersonalMemoryMarkdown(md)).toEqual(sample);
-
-    mem.savePersonalMemory(sample);
-    expect(fs.existsSync(paths.memoryPath)).toBe(true);
-    expect(mem.loadPersonalMemory()).toEqual(sample);
-
-    const promptText = mem.formatPersonalMemoryForPrompt();
-    expect(promptText).toContain("负责诊断中间件与 OTA 稳定性");
-    expect(promptText).toContain("王工(网关组负责人 | 联调接口人)");
-    expect(promptText).toContain("行政群接龙与拼车消息");
   });
 });

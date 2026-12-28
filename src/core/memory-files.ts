@@ -1,11 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-  PersonalMemorySchema,
-  StyleProfileSchema,
-  type PersonalMemory,
-  type StyleProfile,
-} from "../config/schema.js";
+import { StyleProfileSchema, type StyleProfile } from "../config/schema.js";
 import type { AssistantPaths } from "../config/store.js";
 
 function atomicWriteUtf8(filePath: string, content: string): void {
@@ -104,7 +99,7 @@ function parseBulletOrTableMap(sectionLines: string[]): Record<string, string> {
         .map((c) => unescapePipe(c));
       if (cells.length < 2) continue;
       const [key, val] = cells;
-      if (!key || /^:?-+:?$/.test(key) || key === "术语 / 缩写" || key === "联系人 / 群" || key === "姓名 / 标识") {
+      if (!key || /^:?-+:?$/.test(key) || key === "术语 / 缩写" || key === "联系人 / 群") {
         continue;
       }
       if (val !== undefined) {
@@ -217,100 +212,6 @@ export function parseStyleMarkdown(markdown: string): StyleProfile {
     glossary,
     contactPreferences,
     signOff,
-  });
-}
-
-/**
- * Render `PersonalMemory` into a concise, human-editable Markdown file (`MEMORY.md`).
- * Strictly separated from `STYLE.md`: stores durable facts about the user's role, key people,
- * and explicit low-signal ignore patterns (never unsolicited todos).
- */
-export function renderPersonalMemoryMarkdown(memory: PersonalMemory): string {
-  const normalized = PersonalMemorySchema.parse(memory);
-  const lines: string[] = [
-    "# 个人长期记忆 (MEMORY.md)",
-    "",
-    "> 本文件可直接手动编辑，也会在你点击飞书每周复盘提案卡的采纳按钮后增量更新；与 `STYLE.md`（表达风格）分工明确，仅记录长期背景、人脉协作与噪音忽略偏好。",
-    "",
-    "## 个人角色与当前重点 (Role & Focus)",
-  ];
-
-  if (normalized.roleAndFocus.length === 0) {
-    lines.push("- （暂无记录）");
-  } else {
-    for (const item of normalized.roleAndFocus) {
-      lines.push(`- ${item.replace(/\r?\n/g, " ").trim()}`);
-    }
-  }
-
-  lines.push("", "## 关键人脉与协作背景 (People)");
-  const peopleEntries = Object.entries(normalized.people).sort(([a], [b]) => a.localeCompare(b));
-  if (peopleEntries.length === 0) {
-    lines.push("- （暂无记录）");
-  } else {
-    lines.push("| 姓名 / 标识 | 角色与协作背景 |", "| :--- | :--- |");
-    for (const [k, v] of peopleEntries) {
-      lines.push(`| ${escapePipe(k)} | ${escapePipe(v)} |`);
-    }
-  }
-
-  lines.push("", "## 明确忽略的噪音模式 (Ignore Patterns)");
-  if (normalized.ignorePatterns.length === 0) {
-    lines.push("- （暂无记录）");
-  } else {
-    for (const item of normalized.ignorePatterns) {
-      lines.push(`- ${item.replace(/\r?\n/g, " ").trim()}`);
-    }
-  }
-
-  lines.push("");
-  return lines.join("\n");
-}
-
-function parseBulletList(sectionLines: string[]): string[] {
-  const items: string[] = [];
-  for (const rawLine of sectionLines) {
-    const line = rawLine.trim();
-    const m = line.match(/^[-*]\s+(.+)$/);
-    if (!m) continue;
-    const text = m[1]!.trim();
-    if (!text || text.includes("暂无")) continue;
-    items.push(text);
-  }
-  return items;
-}
-
-export function parsePersonalMemoryMarkdown(markdown: string): PersonalMemory {
-  const sections = new Map<string, string[]>();
-  let currentHeading = "";
-
-  for (const line of markdown.split(/\r?\n/)) {
-    const h2 = line.match(/^##\s+(.+?)\s*$/);
-    if (h2) {
-      currentHeading = h2[1]!.trim().toLowerCase();
-      if (!sections.has(currentHeading)) sections.set(currentHeading, []);
-      continue;
-    }
-    if (currentHeading) {
-      sections.get(currentHeading)!.push(line);
-    }
-  }
-
-  const findSection = (keywords: string[]): string[] | undefined => {
-    for (const [heading, lines] of sections.entries()) {
-      if (keywords.some((kw) => heading.includes(kw))) return lines;
-    }
-    return undefined;
-  };
-
-  const roleLines = findSection(["角色", "重点", "role", "focus"]);
-  const peopleLines = findSection(["人脉", "协作", "people", "contacts"]);
-  const ignoreLines = findSection(["忽略", "噪音", "ignore", "noise"]);
-
-  return PersonalMemorySchema.parse({
-    roleAndFocus: roleLines ? parseBulletList(roleLines) : [],
-    people: peopleLines ? parseBulletOrTableMap(peopleLines) : {},
-    ignorePatterns: ignoreLines ? parseBulletList(ignoreLines) : [],
   });
 }
 
@@ -492,64 +393,6 @@ export class MemoryFiles {
       }
     }
     return fs.readFileSync(this.paths.stylePath, "utf8");
-  }
-
-  /**
-   * Load `PersonalMemory` directly from `MEMORY.md` (single source of truth).
-   * Unlike `STYLE.md`, avoids creating an empty file until first save or explicit bootstrap.
-   */
-  loadPersonalMemory(opts?: { bootstrapIfMissing?: boolean }): PersonalMemory {
-    if (fs.existsSync(this.paths.memoryPath)) {
-      try {
-        const md = fs.readFileSync(this.paths.memoryPath, "utf8");
-        return parsePersonalMemoryMarkdown(md);
-      } catch {
-        return PersonalMemorySchema.parse({});
-      }
-    }
-    const defaults = PersonalMemorySchema.parse({});
-    if (opts?.bootstrapIfMissing === true) {
-      try {
-        this.savePersonalMemory(defaults);
-      } catch {
-        // Non-fatal if directory is read-only
-      }
-    }
-    return defaults;
-  }
-
-  savePersonalMemory(memory: PersonalMemory): string {
-    const md = renderPersonalMemoryMarkdown(memory);
-    atomicWriteUtf8(this.paths.memoryPath, md);
-    return this.paths.memoryPath;
-  }
-
-  readPersonalMemoryMarkdown(): string {
-    if (!fs.existsSync(this.paths.memoryPath)) {
-      return "";
-    }
-    return fs.readFileSync(this.paths.memoryPath, "utf8");
-  }
-
-  formatPersonalMemoryForPrompt(memory?: PersonalMemory): string {
-    const mem = memory ?? this.loadPersonalMemory();
-    const hasRole = mem.roleAndFocus.length > 0;
-    const peopleEntries = Object.entries(mem.people);
-    const hasPeople = peopleEntries.length > 0;
-    const hasIgnore = mem.ignorePatterns.length > 0;
-    if (!hasRole && !hasPeople && !hasIgnore) return "";
-
-    const parts: string[] = [];
-    if (hasRole) {
-      parts.push(`角色与重点：${mem.roleAndFocus.join("；")}`);
-    }
-    if (hasPeople) {
-      parts.push(`关键人脉：${peopleEntries.map(([k, v]) => `${k}(${v})`).join("；")}`);
-    }
-    if (hasIgnore) {
-      parts.push(`忽略噪音模式：${mem.ignorePatterns.join("；")}`);
-    }
-    return parts.join("\n");
   }
 
   writeProjectBriefMarkdown(project: string, markdown: string): string {

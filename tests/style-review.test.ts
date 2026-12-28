@@ -111,8 +111,8 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(fs.existsSync(cfgStore.paths.configPath)).toBe(false);
   });
 
-  it("applies Weekly Dreaming proposals into MEMORY.md and prunes stale project brief risks only when checked", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-dreaming-"));
+  it("filters manual_replied out of negative feedback and prunes stale project brief risks only when checked", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-brief-cleanup-"));
     tempDirs.push(dir);
     const cfgStore = new ConfigStore(dir);
     const storage = new AssistantStorage(cfgStore.paths.dbPath);
@@ -183,7 +183,7 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
       if (args.includes("+messages-search")) {
         return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
       }
-      return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_dream_card"}}', stderr: "", timedOut: false };
+      return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_cleanup_card"}}', stderr: "", timedOut: false };
     });
 
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
@@ -196,31 +196,25 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(samples.projectBriefSnapshots?.[0]?.project).toBe("ALPHA");
     expect(samples.projectBriefSnapshots?.[0]?.openRisks).toContain("网关缓冲泄漏");
 
-    // 2. Save & selectively apply Weekly Dreaming proposal
+    // 2. Save & selectively apply STYLE.md ignore rule + project brief risk cleanup
     const { proposal } = await styleReview.saveAndPushProposal({
-      summary: "每周风格与长期记忆整理",
+      summary: "每周风格与项目活文档整理",
       changes: [
         {
           id: "chg_1",
-          type: "memory_role_add",
-          value: "负责 ALPHA 诊断中间件与稳定性治理",
-          description: "补充个人职责背景",
+          type: "contact_preference_upsert",
+          key: "王工",
+          value: "网关组负责人，沟通直接给结论",
+          description: "补充联系人偏好",
         },
         {
           id: "chg_2",
-          type: "memory_person_upsert",
-          key: "王工",
-          value: "网关组负责人，DoIP 联调对接人",
-          description: "补充关键协作人脉",
+          type: "l0_ignore_rule_add",
+          value: "行政通知群下午茶/接龙类消息",
+          description: "从高频丢弃草稿提炼忽略规则",
         },
         {
           id: "chg_3",
-          type: "memory_ignore_add",
-          value: "行政通知群下午茶/接龙类消息",
-          description: "从高频丢弃草稿提炼噪音模式",
-        },
-        {
-          id: "chg_4",
           type: "project_brief_prune_risk",
           key: "ALPHA",
           value: "网关缓冲泄漏",
@@ -230,14 +224,13 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     });
 
     // Uncheck chg_1 to verify selective human approval
-    const res = styleReview.applyProposal(proposal.proposalId, ["chg_2", "chg_3", "chg_4"]);
-    expect(res.appliedCount).toBe(3);
+    const res = styleReview.applyProposal(proposal.proposalId, ["chg_2", "chg_3"]);
+    expect(res.appliedCount).toBe(2);
     expect(res.skippedCount).toBe(1);
 
-    const mem = new MemoryFiles(cfgStore.paths).loadPersonalMemory();
-    expect(mem.roleAndFocus).toEqual([]);
-    expect(mem.people["王工"]).toBe("网关组负责人，DoIP 联调对接人");
-    expect(mem.ignorePatterns).toEqual(["行政通知群下午茶/接龙类消息"]);
+    const style = new MemoryFiles(cfgStore.paths).loadStyleProfile();
+    expect(style.contactPreferences["王工"]).toBeUndefined();
+    expect(style.replyRules).toContain("[L0跳过] 行政通知群下午茶/接龙类消息");
 
     const briefAfter = JSON.parse(storage.getProjectBrief("ALPHA")!.payloadJson);
     expect(briefAfter.openRisksBlockers.map((r: { title: string }) => r.title)).toEqual([
