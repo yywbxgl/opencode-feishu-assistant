@@ -65,6 +65,10 @@ export interface PollInboxResult {
   cursorUsed: string;
 }
 
+const DEFAULT_INBOX_LOOKBACK_MINUTES = 5;
+const INBOX_CURSOR_OVERLAP_SECONDS = 180;
+const DEFAULT_MAX_MESSAGES_PER_POLL = 10;
+
 export class InboxService {
   private readonly storage: AssistantStorage;
   private readonly lark: LarkCliClient;
@@ -87,6 +91,7 @@ export class InboxService {
 
   async pollInbox(opts?: {
     lookbackMinutes?: number;
+    maxMessages?: number;
     ignoreCursor?: boolean;
     advanceCursor?: boolean;
   }): Promise<PollInboxResult> {
@@ -97,8 +102,8 @@ export class InboxService {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const savedCursor = opts?.ignoreCursor ? null : this.storage.getKv("poll_cursor_iso");
-    const lookbackMinutes = opts?.lookbackMinutes ?? cfg.lookbackMinutes;
-    const overlapMs = (cfg.cursorOverlapSeconds ?? 180) * 1000;
+    const lookbackMinutes = opts?.lookbackMinutes ?? DEFAULT_INBOX_LOOKBACK_MINUTES;
+    const overlapMs = INBOX_CURSOR_OVERLAP_SECONDS * 1000;
 
     let startIso: string;
     if (savedCursor) {
@@ -112,25 +117,21 @@ export class InboxService {
 
     const rawCandidates: Array<{ raw: Record<string, unknown>; source: "p2p" | "at_me" }> = [];
 
-    if (cfg.includeP2p) {
-      const p2p = await this.lark.searchMessages({
-        chatType: "p2p",
-        startIso,
-        excludeBots: !cfg.includeBots,
-        pageSize: 30,
-      });
-      for (const m of p2p) rawCandidates.push({ raw: m, source: "p2p" });
-    }
+    const p2p = await this.lark.searchMessages({
+      chatType: "p2p",
+      startIso,
+      excludeBots: true,
+      pageSize: 30,
+    });
+    for (const m of p2p) rawCandidates.push({ raw: m, source: "p2p" });
 
-    if (cfg.includeAtMe) {
-      const atMe = await this.lark.searchMessages({
-        isAtMe: true,
-        startIso,
-        excludeBots: !cfg.includeBots,
-        pageSize: 30,
-      });
-      for (const m of atMe) rawCandidates.push({ raw: m, source: "at_me" });
-    }
+    const atMe = await this.lark.searchMessages({
+      isAtMe: true,
+      startIso,
+      excludeBots: true,
+      pageSize: 30,
+    });
+    for (const m of atMe) rawCandidates.push({ raw: m, source: "at_me" });
 
     const skippedCounts = {
       self: 0,
@@ -154,7 +155,7 @@ export class InboxService {
         skippedCounts.self += 1;
         continue;
       }
-      if (!cfg.includeBots && isMessageFromBot(raw)) {
+      if (isMessageFromBot(raw)) {
         skippedCounts.bot += 1;
         continue;
       }
@@ -186,7 +187,7 @@ export class InboxService {
     );
 
     // Anti-noise filter 1: skip messages already read by the user
-    if (cfg.skipReadByMe && candidates.length > 0) {
+    if (candidates.length > 0) {
       try {
         const readStatus = await this.lark.getMessagesReadStatus(
           candidates.map((c) => c.messageId),
@@ -219,7 +220,7 @@ export class InboxService {
     }
 
     // Anti-noise filter 2: skip messages where user already replied after it
-    if (cfg.skipRepliedByMe && candidates.length > 0) {
+    if (candidates.length > 0) {
       const chatCache = new Map<string, Record<string, unknown>[]>();
       const unreplied: IncomingFeishuMessage[] = [];
 
@@ -261,7 +262,8 @@ export class InboxService {
       candidates = unreplied;
     }
 
-    const limited = candidates.slice(0, cfg.maxMessagesPerPoll);
+    const maxMessages = opts?.maxMessages ?? DEFAULT_MAX_MESSAGES_PER_POLL;
+    const limited = candidates.slice(0, maxMessages);
     const hasRemaining = candidates.length > limited.length;
     const shouldAdvance = opts?.advanceCursor ?? true;
 
@@ -560,7 +562,7 @@ export class InboxService {
     }
 
     const config = this.configStore.load();
-    const style = this.memoryFiles.loadStyleProfile(config.styleProfile);
+    const style = this.memoryFiles.loadStyleProfile();
     const model = config.runtime.fastModel || config.runtime.model;
 
     const prompt = [
@@ -651,13 +653,9 @@ export class InboxService {
     let quickDrafted = 0;
     let skippedByL1 = 0;
 
-    // L1 Smart Pre-Triage Router (only when OpenCode stateless generation is available)
-    if (
-      config.runtime.cognitionMode === "auto" &&
-      config.runtime.smartInboxRouting &&
-      cognition.hasStatelessGeneration()
-    ) {
-      const style = this.memoryFiles.loadStyleProfile(config.styleProfile);
+    // L1 Smart Pre-Triage Router (when OpenCode stateless generation is available)
+    if (cognition.hasStatelessGeneration()) {
+      const style = this.memoryFiles.loadStyleProfile();
       const fastModel = config.runtime.fastModel || config.runtime.model;
       const projectBriefSummaries = this.storage.listProjectBriefs().map((b) => ({
         project: b.project,
@@ -812,8 +810,7 @@ export class InboxService {
 
     const title = buildTriageSessionTitle(deepResearchMessages);
     const previewSenders = Array.from(new Set(deepResearchMessages.map((m) => m.senderName))).join("、");
-    const shouldPushPhone =
-      config.runtime.mobilePush.enabled && config.runtime.mobilePush.notifyOnDeepTriage;
+    const shouldPushPhone = config.runtime.mobilePush;
 
     const { sessionId } = await cognition.createAndPrompt({
       title,
@@ -832,10 +829,6 @@ export class InboxService {
         buildTriagePrompt({
           messages: deepResearchMessages,
           analysisSessionId: sid,
-          config: {
-            ...config,
-            styleProfile: this.memoryFiles.loadStyleProfile(config.styleProfile),
-          },
         }),
     });
 

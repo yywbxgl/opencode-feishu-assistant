@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/config/store.js";
 import { CardActionRouter } from "../src/core/card-router.js";
 import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
+import { MemoryFiles } from "../src/core/memory-files.js";
 import { AssistantStorage } from "../src/core/storage.js";
 import {
   extractCandidateGlossaryTerms,
@@ -28,7 +29,7 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(terms).toEqual([{ term: "SOMEIP", count: 3 }]);
   });
 
-  it("applies style proposal directly into config.json when user clicks Feishu card button", async () => {
+  it("applies style proposal directly into STYLE.md when user clicks Feishu card button", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-style-"));
     tempDirs.push(dir);
     const cfgStore = new ConfigStore(dir);
@@ -102,10 +103,11 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(updatedCardJson).toContain("⏭️ <font color='grey'>[联系人偏好] 张三（未勾选跳过）</font>");
     expect(updatedCardJson).toContain("采纳 2/3 项");
 
-    const updatedCfg = cfgStore.load();
-    expect(updatedCfg.styleProfile.glossary.SOMEIP).toBe("车载以太网面向服务通信协议");
+    const updatedStyle = new MemoryFiles(cfgStore.paths).loadStyleProfile();
+    expect(updatedStyle.glossary.SOMEIP).toBe("车载以太网面向服务通信协议");
     // chg_2 was unchecked -> MUST NOT be written
-    expect(updatedCfg.styleProfile.contactPreferences["张三"]).toBeUndefined();
-    expect(updatedCfg.styleProfile.maxReplySentences).toBe(4);
+    expect(updatedStyle.contactPreferences["张三"]).toBeUndefined();
+    expect(updatedStyle.maxReplySentences).toBe(4);
+    expect(fs.existsSync(cfgStore.paths.configPath)).toBe(false);
   });
 });

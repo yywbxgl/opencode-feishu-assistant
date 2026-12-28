@@ -2,7 +2,6 @@ import { z } from "zod";
 
 export const ActiveHoursSchema = z.object({
   enabled: z.boolean().default(false),
-  timezone: z.string().min(1).default("Asia/Shanghai"),
   /** HH:mm (24h), inclusive */
   start: z.string().regex(/^\d{2}:\d{2}$/).default("08:30"),
   /** HH:mm (24h), exclusive */
@@ -34,16 +33,7 @@ export type FeishuWikiSourceConfig = z.infer<typeof FeishuWikiSourceSchema>;
 export const InboxModuleSchema = z.object({
   enabled: z.boolean().default(true),
   pollIntervalSeconds: z.number().int().min(15).max(3600).default(60),
-  lookbackMinutes: z.number().int().min(1).max(10080).default(5),
-  /** Safety lookback overlap subtracted from saved poll cursor to cover Feishu search indexing lag */
-  cursorOverlapSeconds: z.number().int().min(0).max(1800).default(180),
-  includeP2p: z.boolean().default(true),
-  includeAtMe: z.boolean().default(true),
   includeAtAll: z.boolean().default(true),
-  includeBots: z.boolean().default(false),
-  skipReadByMe: z.boolean().default(true),
-  skipRepliedByMe: z.boolean().default(true),
-  maxMessagesPerPoll: z.number().int().min(1).max(50).default(10),
   activeHours: ActiveHoursSchema.default(() => ActiveHoursSchema.parse({})),
 });
 
@@ -55,12 +45,18 @@ export const FeedTagRuleSchema = z.object({
 
 export type FeedTagRule = z.infer<typeof FeedTagRuleSchema>;
 
-export const FeedTagsArchiveSchema = z.object({
-  /** Automatically discover watched groups from Feishu Feed Groups (会话标签) */
+export const ArchiveModuleSchema = z.object({
   enabled: z.boolean().default(true),
-  /** Optional allowlist of tag names; empty means all non-excluded Feishu tags */
+  syncCron: z.string().min(1).default("*/15 * * * *"),
+  /** Minimum retention protection window in days; messages newer than this are never pruned */
+  retentionDays: z.number().int().min(7).max(3650).default(180),
+  /** Soft database size watermark in MB; expired messages older than retentionDays are only pruned when active DB usage exceeds this threshold */
+  maxDbSizeMb: z.number().int().min(10).max(10240).default(400),
+  /** Specific group chatIds (`oc_xxx`) to ignore even if present in a watched Feishu tag or shortcut */
+  excludeChatIds: z.array(z.string()).default([]),
+  /** Optional allowlist of Feishu Feed Tag names; empty means all non-excluded tags */
   includeTags: z.array(z.string()).default([]),
-  /** Tag names to ignore (e.g., personal/social tags) */
+  /** Feishu Feed Tag names to ignore (e.g., personal/social tags) */
   excludeTags: z.array(z.string()).default([]),
   /** Optional per-tag overrides mapping Feishu tag name -> { project, enabled, includeBots } */
   tagRules: z.record(z.string(), FeedTagRuleSchema).default({}),
@@ -68,44 +64,20 @@ export const FeedTagsArchiveSchema = z.object({
   includeShortcuts: z.boolean().default(false),
 });
 
-export type FeedTagsArchiveConfig = z.infer<typeof FeedTagsArchiveSchema>;
-
-export const ArchiveModuleSchema = z.object({
-  enabled: z.boolean().default(true),
-  syncCron: z.string().min(1).default("*/15 * * * *"),
-  timezone: z.string().min(1).default("Asia/Shanghai"),
-  maxPagesPerChat: z.number().int().min(1).max(20).default(3),
-  /** Minimum retention protection window in days; messages newer than this are never pruned */
-  retentionDays: z.number().int().min(7).max(3650).default(180),
-  /** Soft database size watermark in MB; expired messages older than retentionDays are only pruned when active DB usage exceeds this threshold */
-  maxDbSizeMb: z.number().int().min(10).max(10240).default(400),
-  initialLookbackHours: z.number().int().min(1).max(720).default(72),
-  noiseFilterEnabled: z.boolean().default(true),
-  /** Specific group chatIds (`oc_xxx`) to ignore even if present in a watched Feishu tag or shortcut */
-  excludeChatIds: z.array(z.string()).default([]),
-  feedTags: FeedTagsArchiveSchema.default(() => FeedTagsArchiveSchema.parse({})),
-});
+export type ArchiveModuleConfig = z.infer<typeof ArchiveModuleSchema>;
 
 export const ProjectBriefTrackSchema = z.object({
   enabled: z.boolean().default(true),
-  /** Push an independent Feishu Card 2.0 evening project brief */
-  pushEveningCard: z.boolean().default(true),
-  fallbackDays: z.number().int().min(1).max(30).default(7),
-  maxMessagesPerProject: z.number().int().min(10).max(500).default(200),
 });
 
 export const PersonalRecapTrackSchema = z.object({
   enabled: z.boolean().default(true),
-  /** Push an independent Feishu Card 2.0 personal recap (and archive to local daily/YYYY-MM.md) */
-  pushMarkdownMessage: z.boolean().default(true),
   includeMeetings: z.boolean().default(true),
-  excludeSelfChat: z.boolean().default(true),
 });
 
 export const DailyDigestModuleSchema = z.object({
   enabled: z.boolean().default(true),
   cron: z.string().min(1).default("0 22 * * *"),
-  timezone: z.string().min(1).default("Asia/Shanghai"),
   projectBrief: ProjectBriefTrackSchema.default(() => ProjectBriefTrackSchema.parse({})),
   personalRecap: PersonalRecapTrackSchema.default(() => PersonalRecapTrackSchema.parse({})),
 });
@@ -113,10 +85,7 @@ export const DailyDigestModuleSchema = z.object({
 export const StyleReviewModuleSchema = z.object({
   enabled: z.boolean().default(true),
   cron: z.string().min(1).default("0 14 * * 5"),
-  timezone: z.string().min(1).default("Asia/Shanghai"),
   lookbackDays: z.number().int().min(1).max(90).default(7),
-  pageLimit: z.number().int().min(1).max(20).default(4),
-  minEffectiveMessages: z.number().int().min(1).max(100).default(5),
 });
 
 export const BotChatModuleSchema = z.object({
@@ -124,18 +93,13 @@ export const BotChatModuleSchema = z.object({
   enabled: z.boolean().default(true),
   /** Allow escalating complex Bot DM questions to a full L2 OpenCode research session */
   allowDeepResearch: z.boolean().default(true),
-  /** Max local archive search hits injected into L1 Bot DM Q&A context */
-  maxArchiveHits: z.number().int().min(1).max(30).default(10),
 });
 
 export type BotChatModuleConfig = z.infer<typeof BotChatModuleSchema>;
 
 export const KnowledgeSourcesSchema = z.object({
-  autoResearchEnabled: z.boolean().default(true),
-  maxConcurrentSubagents: z.number().int().min(1).max(10).default(3),
   localCodebases: z.array(LocalCodebaseSchema).default([]),
   feishuWikis: z.array(FeishuWikiSourceSchema).default([]),
-  externalHints: z.array(z.string()).default([]),
 });
 
 export const StyleProfileSchema = z.object({
@@ -171,26 +135,12 @@ export const AssistantPermissionsSchema = z.object({
 
 export const SecurityConfigSchema = z.object({
   permissions: AssistantPermissionsSchema.default(() => AssistantPermissionsSchema.parse({})),
-  promptInjectionGuard: z.boolean().default(true),
 });
 
 export const LarkConfigSchema = z.object({
   cliPath: z.string().optional(),
   defaultProfile: z.string().default("default"),
-  timeoutMs: z.number().int().min(5000).max(300000).default(45000),
-  retryTransientTimeouts: z.boolean().default(true),
 });
-
-export const MobilePushConfigSchema = z.object({
-  /** Send native push notifications to the OpenCode Mobile App */
-  enabled: z.boolean().default(true),
-  /** Push to phone when an L2 deep-research triage session is spawned */
-  notifyOnDeepTriage: z.boolean().default(true),
-  /** Push high-attention alert to phone when a background session waits for permission */
-  notifyOnPermissionAsk: z.boolean().default(true),
-});
-
-export type MobilePushConfig = z.infer<typeof MobilePushConfigSchema>;
 
 export const RuntimeConfigSchema = z.object({
   /** Optional directory where background L2 sessions are created; defaults to user home directory (~, OpenCode's default project) */
@@ -199,21 +149,14 @@ export const RuntimeConfigSchema = z.object({
   model: z.string().optional(),
   /** Optional faster model override for L1 stateless generation (digest, style, quick triage) */
   fastModel: z.string().optional(),
-  /**
-   * Cognitive execution strategy:
-   * - "auto" (default): L1 stateless generation for digest/style/quick triage + L2 sessions only for deep research
-   * - "session": legacy mode that always spawns full OpenCode sessions
-   */
-  cognitionMode: z.enum(["auto", "session"]).default("auto"),
-  /** Use L1 pre-triage to skip pure acks, fast-draft simple replies, and only escalate complex lookups to L2 */
-  smartInboxRouting: z.boolean().default(true),
-  mobilePush: MobilePushConfigSchema.default(() => MobilePushConfigSchema.parse({})),
+  /** Send native push notifications to the OpenCode Mobile App */
+  mobilePush: z.boolean().default(true),
   /** Whether to auto-start background scheduler & event listeners on plugin load */
   autoStart: z.boolean().default(true),
 });
 
 export const AssistantConfigSchema = z.object({
-  version: z.literal(2).default(2),
+  timezone: z.string().min(1).default("Asia/Shanghai"),
   lark: LarkConfigSchema.default(() => LarkConfigSchema.parse({})),
   modules: z
     .object({
@@ -231,7 +174,6 @@ export const AssistantConfigSchema = z.object({
       botChat: BotChatModuleSchema.parse({}),
     })),
   knowledgeSources: KnowledgeSourcesSchema.default(() => KnowledgeSourcesSchema.parse({})),
-  styleProfile: StyleProfileSchema.default(() => StyleProfileSchema.parse({})),
   security: SecurityConfigSchema.default(() => SecurityConfigSchema.parse({})),
   runtime: RuntimeConfigSchema.default(() => RuntimeConfigSchema.parse({})),
 });
@@ -243,4 +185,8 @@ export type AssistantPermissionsConfig = z.infer<typeof AssistantPermissionsSche
 
 export function createDefaultConfig(): AssistantConfig {
   return AssistantConfigSchema.parse({});
+}
+
+export function createDefaultStyleProfile(): StyleProfile {
+  return StyleProfileSchema.parse({});
 }

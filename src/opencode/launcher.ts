@@ -126,7 +126,7 @@ export function createOpenCodeCognitiveRuntime(
 
   const sendPhonePush = async (params: PhonePushParams): Promise<void> => {
     const cfg = getConfig?.();
-    if (cfg && !cfg.runtime.mobilePush.enabled) return;
+    if (cfg && !cfg.runtime.mobilePush) return;
     const pushApi = ctx.experimental?.push;
     if (!pushApi || typeof pushApi.send !== "function") return;
     try {

@@ -59,10 +59,7 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
     const home = makeTmpHome();
     const configStore = new ConfigStore(home);
     configStore.update((cfg) => {
-      cfg.runtime.cognitionMode = "auto";
-      cfg.runtime.smartInboxRouting = true;
-      cfg.runtime.mobilePush.enabled = true;
-      cfg.runtime.mobilePush.notifyOnDeepTriage = true;
+      cfg.runtime.mobilePush = true;
     });
     const storage = new AssistantStorage(configStore.paths.dbPath);
 
@@ -274,7 +271,6 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
     const configStore = new ConfigStore(home);
     configStore.update((cfg) => {
       cfg.modules.styleReview.enabled = true;
-      cfg.modules.styleReview.minEffectiveMessages = 1;
     });
     const storage = new AssistantStorage(configStore.paths.dbPath);
     const mem = new MemoryFiles(configStore.paths);
@@ -319,7 +315,7 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
     };
 
     const style = new StyleReviewService(storage, mockLark, configStore, { memoryFiles: mem });
-    const res = await style.runStyleReviewCycle(mockCognition);
+    const res = await style.runStyleReviewCycle(mockCognition, { minEffectiveMessages: 1 });
 
     expect(res.sessionId).toBeNull();
     expect(createSessionSpy).not.toHaveBeenCalled();

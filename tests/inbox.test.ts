@@ -338,11 +338,6 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-backlog-"));
     tempDirs.push(dir);
     const cfgStore = new ConfigStore(dir);
-    cfgStore.update((cfg) => {
-      cfg.modules.inbox.maxMessagesPerPoll = 1;
-      cfg.modules.inbox.skipReadByMe = false;
-      cfg.modules.inbox.skipRepliedByMe = false;
-    });
     const storage = new AssistantStorage(cfgStore.paths.dbPath);
     stores.push(storage);
 
@@ -401,12 +396,12 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
     const inbox = new InboxService(storage, lark, cfgStore);
 
-    const round1 = await inbox.pollInbox({ advanceCursor: true });
+    const round1 = await inbox.pollInbox({ advanceCursor: true, maxMessages: 1 });
     expect(round1.directMessages.map((m) => m.messageId)).toEqual(["om_backlog_1"]);
     // Cursor must not advance past backlog while om_backlog_2 is still pending
     expect(storage.getKv("poll_cursor_iso")).toBe(originalCursor);
 
-    const round2 = await inbox.pollInbox({ advanceCursor: true });
+    const round2 = await inbox.pollInbox({ advanceCursor: true, maxMessages: 1 });
     expect(round2.directMessages.map((m) => m.messageId)).toEqual(["om_backlog_2"]);
     expect(storage.getKv("poll_cursor_iso")).not.toBe(originalCursor);
   });
@@ -415,12 +410,6 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-reply-ref-"));
     tempDirs.push(dir);
     const cfgStore = new ConfigStore(dir);
-    cfgStore.update((cfg) => {
-      cfg.modules.inbox.skipReadByMe = false;
-      cfg.modules.inbox.skipRepliedByMe = false;
-      cfg.runtime.cognitionMode = "auto";
-      cfg.runtime.smartInboxRouting = true;
-    });
     const storage = new AssistantStorage(cfgStore.paths.dbPath);
     stores.push(storage);
 

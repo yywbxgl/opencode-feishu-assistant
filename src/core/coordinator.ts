@@ -170,7 +170,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
           return [
             `【飞书助理状态】`,
             `- 角色：${this.leader ? "Leader（后台运行中）" : "Follower"}`,
-            `- 认知引擎：${cfg.runtime.cognitionMode}（无状态 L1=${this.cognitiveRuntime?.hasStatelessGeneration() ? "就绪" : "未就绪"}，智能收件箱路由=${cfg.runtime.smartInboxRouting ? "开" : "关"}）`,
+            `- 无状态 L1 引擎：${this.cognitiveRuntime?.hasStatelessGeneration() ? "就绪" : "未就绪"}`,
             `- 模块开关：收件箱=${cfg.modules.inbox.enabled ? "开" : "关"} / 归档=${cfg.modules.archive.enabled ? "开" : "关"} / 晚报=${cfg.modules.dailyDigest.enabled ? "开" : "关"} / 风格=${cfg.modules.styleReview.enabled ? "开" : "关"} / 机器人私聊=${botStatus.running ? "在线" : botStatus.unavailableReason ?? "关闭"}`,
             `- 数据统计：待审草稿 ${stats.pendingDrafts} 条 / 归档消息 ${stats.archivedMessages} 条 / 项目活文档 ${stats.projectBriefs} 份`,
           ].join("\n");
@@ -211,6 +211,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       description: "Poll unread & unreplied Feishu P2P / @me / @all messages",
       schedule: { type: "interval", everySeconds: config.modules.inbox.pollIntervalSeconds },
       activeHours: config.modules.inbox.activeHours,
+      timezone: config.timezone,
       enabled: config.modules.inbox.enabled,
       handler: async () => {
         if (!this.cognitiveRuntime) {
@@ -240,7 +241,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       schedule: {
         type: "cron",
         cron: config.modules.archive.syncCron,
-        timezone: config.modules.archive.timezone,
+        timezone: config.timezone,
       },
       enabled: config.modules.archive.enabled,
       handler: async () => {
@@ -263,14 +264,14 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       },
     });
 
-    // Job 3: Dual-track daily digest (L1 stateless structured generation by default)
+    // Job 3: Dual-track daily digest (L1 stateless structured generation)
     this.scheduler.register({
       id: "daily-digest",
       description: "Dual-track daily digest: living project briefs + personal daily work recap",
       schedule: {
         type: "cron",
         cron: config.modules.dailyDigest.cron,
-        timezone: config.modules.dailyDigest.timezone,
+        timezone: config.timezone,
       },
       enabled: config.modules.dailyDigest.enabled,
       handler: async () => {
@@ -294,14 +295,14 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       },
     });
 
-    // Job 4: Weekly style self-evolution review (L1 stateless structured generation by default)
+    // Job 4: Weekly style self-evolution review (L1 stateless structured generation)
     this.scheduler.register({
       id: "style-review",
       description: "Weekly reply style & triage feedback review with Feishu card confirmation",
       schedule: {
         type: "cron",
         cron: config.modules.styleReview.cron,
-        timezone: config.modules.styleReview.timezone,
+        timezone: config.timezone,
       },
       enabled: config.modules.styleReview.enabled,
       handler: async () => {

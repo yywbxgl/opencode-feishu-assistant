@@ -52,29 +52,31 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
     expect(parsed).toEqual(original);
   });
 
-  it("bootstraps STYLE.md from config fallback and respects subsequent manual edits", () => {
+  it("bootstraps STYLE.md with defaults on first load and respects subsequent manual edits", () => {
     const home = makeTmpHome();
     const paths = resolveAssistantPaths(home);
     const mem = new MemoryFiles(paths);
 
-    const initial = StyleProfileSchema.parse({
-      ownerName: "测试用户",
-      tone: "原始语气",
-      glossary: { CAN: "Controller Area Network" },
-    });
-
     expect(fs.existsSync(paths.stylePath)).toBe(false);
-    const firstLoad = mem.loadStyleProfile(initial);
-    expect(firstLoad.tone).toBe("原始语气");
+    const firstLoad = mem.loadStyleProfile();
+    expect(firstLoad.language).toBe("简体中文");
     expect(fs.existsSync(paths.stylePath)).toBe(true);
 
-    // Simulate user hand-editing STYLE.md
+    // Save customized profile then simulate user hand-editing STYLE.md
+    mem.saveStyleProfile(
+      StyleProfileSchema.parse({
+        ownerName: "测试用户",
+        tone: "原始语气",
+        glossary: { CAN: "Controller Area Network" },
+      }),
+    );
+
     const editedMd = fs
       .readFileSync(paths.stylePath, "utf8")
       .replace("原始语气", "极简、克制、工程化");
     fs.writeFileSync(paths.stylePath, editedMd, "utf8");
 
-    const reloaded = mem.loadStyleProfile(initial);
+    const reloaded = mem.loadStyleProfile();
     expect(reloaded.tone).toBe("极简、克制、工程化");
     expect(reloaded.glossary.CAN).toBe("Controller Area Network");
   });

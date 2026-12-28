@@ -52,10 +52,9 @@ describe("Feishu Feed Tags & shortcuts auto-discovery for watched chats", () => 
     cfgStore.update((cfg) => {
       cfg.modules.archive.enabled = true;
       cfg.modules.archive.excludeChatIds = ["oc_muted", "oc_pin_muted"];
-      cfg.modules.archive.feedTags.enabled = true;
-      cfg.modules.archive.feedTags.excludeTags = ["Casual"];
-      cfg.modules.archive.feedTags.includeShortcuts = true;
-      cfg.modules.archive.feedTags.tagRules = {
+      cfg.modules.archive.excludeTags = ["Casual"];
+      cfg.modules.archive.includeShortcuts = true;
+      cfg.modules.archive.tagRules = {
         "Project Alpha": { project: "ALPHA", enabled: true, includeBots: false },
       };
     });

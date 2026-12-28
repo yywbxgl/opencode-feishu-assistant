@@ -270,7 +270,7 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
       return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
     });
 
-    const lark = new LarkCliClient({ cliPath: "/bin/echo", retryTransientTimeouts: false }, { runner });
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner, retryTransientTimeouts: false });
     const archive = new ArchiveService(storage, lark, cfgStore);
     const digest = new DailyDigestService(storage, lark, cfgStore, archive);
 

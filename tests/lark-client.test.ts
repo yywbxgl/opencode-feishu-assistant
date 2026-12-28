@@ -38,8 +38,8 @@ describe("LarkCliClient", () => {
       });
 
     const client = new LarkCliClient(
-      { cliPath: "/bin/echo", retryTransientTimeouts: true },
-      { runner },
+      { cliPath: "/bin/echo" },
+      { runner, retryTransientTimeouts: true },
     );
     const msgs = await client.searchMessages({ chatType: "p2p", pageSize: 10 });
     expect(msgs).toHaveLength(1);
@@ -55,8 +55,8 @@ describe("LarkCliClient", () => {
     });
 
     const client = new LarkCliClient(
-      { cliPath: "/bin/echo", retryTransientTimeouts: false },
-      { runner },
+      { cliPath: "/bin/echo" },
+      { runner, retryTransientTimeouts: false },
     );
     await expect(client.runJson(["auth", "status"])).rejects.toThrow(LarkCliError);
     await expect(client.runJson(["auth", "status"])).rejects.toThrow(/token expired.*run auth login/);
@@ -79,8 +79,8 @@ describe("LarkCliClient", () => {
       });
 
     const client = new LarkCliClient(
-      { cliPath: "/bin/echo", retryTransientTimeouts: true },
-      { runner, rateLimitBackoffMs: 0 },
+      { cliPath: "/bin/echo" },
+      { runner, rateLimitBackoffMs: 0, retryTransientTimeouts: true },
     );
     const msgs = await client.searchMessages({ query: "", pageSize: 50 });
     expect(msgs).toHaveLength(1);
@@ -94,8 +94,8 @@ describe("LarkCliClient", () => {
       timedOut: false,
     });
     const noRetryClient = new LarkCliClient(
-      { cliPath: "/bin/echo", retryTransientTimeouts: false },
-      { runner: failRunner, rateLimitBackoffMs: 0 },
+      { cliPath: "/bin/echo" },
+      { runner: failRunner, rateLimitBackoffMs: 0, retryTransientTimeouts: false },
     );
     await expect(noRetryClient.runJson(["im", "+messages-search"])).rejects.toThrow(
       /lark-cli failed: api\(9499\): too many request$/,
@@ -152,7 +152,7 @@ describe("LarkCliClient", () => {
       return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
     });
 
-    const client = new LarkCliClient({ cliPath: "/bin/echo", retryTransientTimeouts: false }, { runner });
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner, retryTransientTimeouts: false });
     const sampleCard = { schema: "2.0", header: { title: { content: "测试卡片" } } };
 
     await expect(client.sendCardAsBot({ userId: "ou_me", card: sampleCard })).rejects.toThrow(/200621/);

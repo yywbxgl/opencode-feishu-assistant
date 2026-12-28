@@ -803,7 +803,7 @@ export function buildStyleProposalCard(
   formElements.push({
     tag: "button",
     name: `style_apply__${proposal.proposalId}`,
-    text: { tag: "plain_text", content: "采纳已勾选项（写入 styleProfile）" },
+    text: { tag: "plain_text", content: "采纳已勾选项（写入 STYLE.md）" },
     type: "primary_filled",
     width: "fill",
     form_action_type: "submit",
@@ -946,7 +946,7 @@ export function buildResolvedStyleProposalCard(
       content:
         opts.note?.trim() ||
         (applied
-          ? "已将建议合并写入你的个人风格配置（`styleProfile`），后续拟稿立即生效。"
+          ? "已将建议合并写入你的个人风格配置（`STYLE.md`），后续拟稿立即生效。"
           : "已忽略本次提案，未修改个人风格配置。"),
       text_size: "normal",
       margin: "0px 0px 8px 0px",
@@ -957,9 +957,9 @@ export function buildResolvedStyleProposalCard(
   const timeSuffix = resolvedTime ? ` · ${resolvedTime}` : "";
   const statusBtnText = applied
     ? totalCount > 0
-      ? `✓ 已生效 · 采纳 ${appliedCount}/${totalCount} 项（已写入 styleProfile）`
-      : `✓ 已生效（已写入 styleProfile${timeSuffix}）`
-    : "已忽略本次提案（未修改 styleProfile）";
+      ? `✓ 已生效 · 采纳 ${appliedCount}/${totalCount} 项（已写入 STYLE.md）`
+      : `✓ 已生效（已写入 STYLE.md${timeSuffix}）`
+    : "已忽略本次提案（未修改 STYLE.md）";
 
   bodyElements.push({
     tag: "button",

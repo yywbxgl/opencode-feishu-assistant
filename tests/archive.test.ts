@@ -37,8 +37,7 @@ describe("Archive module (filters & sync)", () => {
     cfgStore.update((cfg) => {
       cfg.modules.archive.enabled = true;
       cfg.modules.archive.excludeChatIds = ["oc_ignored"];
-      cfg.modules.archive.feedTags.enabled = true;
-      cfg.modules.archive.feedTags.tagRules = {
+      cfg.modules.archive.tagRules = {
         "Alpha Tag": { project: "ALPHA", enabled: true, includeBots: false },
       };
     });

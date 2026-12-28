@@ -20,6 +20,7 @@ export interface ScheduledJobDefinition {
   /** Either a 5-field cron expression or an interval in seconds */
   schedule: { type: "cron"; cron: string; timezone: string } | { type: "interval"; everySeconds: number };
   activeHours?: ActiveHoursConfig;
+  timezone?: string;
   enabled: boolean;
   handler: (ctx: JobContext) => Promise<JobResult | void>;
   onConsecutiveErrors?: (count: number, lastError: string) => Promise<void> | void;
@@ -34,11 +35,15 @@ export interface JobRuntimeSnapshot {
   lastRun?: JobRunRecord;
 }
 
-export function isWithinActiveHours(config: ActiveHoursConfig | undefined, now = new Date()): boolean {
+export function isWithinActiveHours(
+  config: ActiveHoursConfig | undefined,
+  now = new Date(),
+  timezone = "Asia/Shanghai",
+): boolean {
   if (!config || !config.enabled) return true;
 
   const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: config.timezone,
+    timeZone: timezone,
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
@@ -204,7 +209,7 @@ export class AssistantScheduler {
     }
 
     // Active hours check (manual runs bypass active hours)
-    if (!manual && !isWithinActiveHours(managed.def.activeHours, now)) {
+    if (!manual && !isWithinActiveHours(managed.def.activeHours, now, managed.def.timezone)) {
       const skipped: JobRunRecord = {
         jobId: managed.def.id,
         status: "skipped",

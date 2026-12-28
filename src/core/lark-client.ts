@@ -205,8 +205,15 @@ function isRateLimitError(detail: string, errCode: string): boolean {
   );
 }
 
+const DEFAULT_LARK_TIMEOUT_MS = 45_000;
+
 export class LarkCliClient {
-  private readonly config: LarkConfig;
+  private readonly config: {
+    cliPath?: string;
+    defaultProfile: string;
+    timeoutMs: number;
+    retryTransientTimeouts: boolean;
+  };
   private readonly runner: LarkCommandRunner;
   private readonly logger: Logger;
   private readonly rateLimitBackoffMs: number;
@@ -217,13 +224,19 @@ export class LarkCliClient {
 
   constructor(
     config?: Partial<LarkConfig>,
-    opts?: { runner?: LarkCommandRunner; logger?: Logger; rateLimitBackoffMs?: number },
+    opts?: {
+      runner?: LarkCommandRunner;
+      logger?: Logger;
+      rateLimitBackoffMs?: number;
+      timeoutMs?: number;
+      retryTransientTimeouts?: boolean;
+    },
   ) {
     this.config = {
       cliPath: config?.cliPath,
       defaultProfile: config?.defaultProfile ?? "default",
-      timeoutMs: config?.timeoutMs ?? 45000,
-      retryTransientTimeouts: config?.retryTransientTimeouts ?? true,
+      timeoutMs: opts?.timeoutMs ?? DEFAULT_LARK_TIMEOUT_MS,
+      retryTransientTimeouts: opts?.retryTransientTimeouts ?? true,
     };
     this.runner = opts?.runner ?? defaultCommandRunner;
     this.logger = opts?.logger ?? createLogger("lark-client");

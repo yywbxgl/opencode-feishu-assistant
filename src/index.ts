@@ -5,8 +5,13 @@ import { registerFeishuCommands } from "./opencode/commands.js";
 import { createOpenCodeCognitiveRuntime } from "./opencode/launcher.js";
 import { registerFeishuTools } from "./opencode/tools.js";
 
-export type { AssistantConfig } from "./config/schema.js";
-export { AssistantConfigSchema, createDefaultConfig } from "./config/schema.js";
+export type { AssistantConfig, StyleProfile } from "./config/schema.js";
+export {
+  AssistantConfigSchema,
+  createDefaultConfig,
+  createDefaultStyleProfile,
+  StyleProfileSchema,
+} from "./config/schema.js";
 export { ConfigStore, resolveAssistantPaths, resolveHomeDir } from "./config/store.js";
 export { BotMessageRouter, normalizeBotMessageEvent } from "./core/bot-router.js";
 export { CardActionRouter, normalizeCardEvent, resolveCardActionKey } from "./core/card-router.js";
@@ -108,7 +113,6 @@ export default Plugin.define({
       directory: ctx.location.directory,
       homeDir: runtime.configStore.paths.homeDir,
       autoStart: config.runtime.autoStart,
-      cognitionMode: config.runtime.cognitionMode,
       statelessReady: cognition.hasStatelessGeneration(),
       botChatEnabled: config.modules.botChat.enabled,
     });

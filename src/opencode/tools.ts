@@ -63,7 +63,7 @@ export async function registerFeishuTools(
               }));
 
         return jsonContent({
-          styleProfile: runtime.memoryFiles.loadStyleProfile(config.styleProfile),
+          styleProfile: runtime.memoryFiles.loadStyleProfile(),
           styleMarkdownPath: runtime.configStore.paths.stylePath,
           dailyDir: runtime.configStore.paths.dailyDir,
           projectsDir: runtime.configStore.paths.projectsDir,
@@ -407,7 +407,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "save_style_proposal",
       description:
-        "Save human-reviewable incremental styleProfile improvements and push an interactive Card 2.0 so the user can approve or ignore in Feishu.",
+        "Save human-reviewable incremental STYLE.md improvements and push an interactive Card 2.0 so the user can approve or ignore in Feishu.",
       input: z.object({
         summary: z.string().min(1),
         changes: z.array(StyleChangeSchema).min(1),
@@ -455,12 +455,15 @@ export async function registerFeishuTools(
           identity,
           identityError,
           modules: {
-            inbox: { enabled: config.modules.inbox.enabled, pollIntervalSeconds: config.modules.inbox.pollIntervalSeconds },
+            inbox: {
+              enabled: config.modules.inbox.enabled,
+              pollIntervalSeconds: config.modules.inbox.pollIntervalSeconds,
+              includeAtAll: config.modules.inbox.includeAtAll,
+            },
             archive: {
               enabled: config.modules.archive.enabled,
-              feedTagsEnabled: config.modules.archive.feedTags.enabled,
-              includeShortcuts: config.modules.archive.feedTags.includeShortcuts,
-              excludeTags: config.modules.archive.feedTags.excludeTags,
+              includeShortcuts: config.modules.archive.includeShortcuts,
+              excludeTags: config.modules.archive.excludeTags,
               excludeChatIds: config.modules.archive.excludeChatIds,
               retentionDays: config.modules.archive.retentionDays,
               maxDbSizeMb: config.modules.archive.maxDbSizeMb,
@@ -481,11 +484,10 @@ export async function registerFeishuTools(
               listener: runtime.botRouter.getStatus(),
             },
           },
+          timezone: config.timezone,
           runtime: {
             sessionDirectory: resolveSessionDirectory(config.runtime.sessionDirectory),
-            cognitionMode: config.runtime.cognitionMode,
             statelessReady: Boolean(runtime.getCognitiveRuntime()?.hasStatelessGeneration()),
-            smartInboxRouting: config.runtime.smartInboxRouting,
             mobilePush: config.runtime.mobilePush,
             model: config.runtime.model ?? "",
             fastModel: config.runtime.fastModel ?? "",
@@ -500,8 +502,10 @@ export async function registerFeishuTools(
     editor.add({
       name: "update_config",
       description:
-        "Update `~/.config/opencode-feishu-assistant/config.json` (and sync `STYLE.md`) and reload scheduled jobs.",
+        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs.",
       input: z.object({
+        timezone: z.string().min(1).optional(),
+        lark: z.record(z.string(), z.unknown()).optional(),
         modules: z
           .object({
             inbox: z.record(z.string(), z.unknown()).optional(),
@@ -512,7 +516,6 @@ export async function registerFeishuTools(
           })
           .optional(),
         knowledgeSources: z.record(z.string(), z.unknown()).optional(),
-        styleProfile: z.record(z.string(), z.unknown()).optional(),
         security: z.record(z.string(), z.unknown()).optional(),
         runtime: z.record(z.string(), z.unknown()).optional(),
       }),
@@ -537,27 +540,20 @@ export async function registerFeishuTools(
 
         const saved = runtime.configStore.update((cfg) => {
           const mutable = cfg as unknown as Record<string, unknown>;
+          if (input.timezone) cfg.timezone = input.timezone;
+          if (input.lark) deepMerge(mutable.lark as Record<string, unknown>, input.lark);
           if (input.modules) deepMerge(mutable.modules as Record<string, unknown>, input.modules);
           if (input.knowledgeSources) {
             deepMerge(mutable.knowledgeSources as Record<string, unknown>, input.knowledgeSources);
-          }
-          if (input.styleProfile) {
-            cfg.styleProfile = runtime.memoryFiles.loadStyleProfile(cfg.styleProfile);
-            deepMerge(mutable.styleProfile as Record<string, unknown>, input.styleProfile);
           }
           if (input.security) deepMerge(mutable.security as Record<string, unknown>, input.security);
           if (input.runtime) deepMerge(mutable.runtime as Record<string, unknown>, input.runtime);
         });
 
-        if (input.styleProfile) {
-          runtime.memoryFiles.saveStyleProfile(saved.styleProfile);
-        }
-
         runtime.configureJobsFromConfig();
         return jsonContent({
           ok: true,
           configPath: runtime.configStore.paths.configPath,
-          stylePath: runtime.configStore.paths.stylePath,
           modules: {
             inbox: saved.modules.inbox.enabled,
             archive: saved.modules.archive.enabled,

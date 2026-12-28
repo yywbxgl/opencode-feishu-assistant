@@ -37,7 +37,7 @@ describe("BackgroundSessionMonitor", () => {
       return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
     });
 
-    const lark = new LarkCliClient({ cliPath: "/bin/echo", retryTransientTimeouts: false }, { runner });
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner, retryTransientTimeouts: false });
     const monitor = new BackgroundSessionMonitor(lark, { watchdogMs });
     monitors.push(monitor);
     return { alerts, monitor };

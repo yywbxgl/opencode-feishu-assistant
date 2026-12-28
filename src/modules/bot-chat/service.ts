@@ -123,6 +123,8 @@ export function formatManualJobReply(
   return `收件箱巡检完成：${out}`;
 }
 
+const BOT_CHAT_MAX_ARCHIVE_HITS = 10;
+
 export class BotChatService {
   private readonly storage: AssistantStorage;
   private readonly lark: LarkCliClient;
@@ -322,7 +324,7 @@ export class BotChatService {
       const archiveHits = query
         ? this.archive.searchProjectChat({
             query,
-            limit: botCfg.maxArchiveHits,
+            limit: BOT_CHAT_MAX_ARCHIVE_HITS,
             includeNoise: false,
           })
         : [];
@@ -348,7 +350,7 @@ export class BotChatService {
         chatName: d.chatName,
         replyText: d.replyText,
       }));
-      const styleMd = this.memoryFiles.readStyleMarkdown(config.styleProfile);
+      const styleMd = this.memoryFiles.readStyleMarkdown();
 
       const prompt = [
         "你是用户的私人飞书助理（运行在用户本人的 OpenCode 上）。用户刚在飞书机器人私聊里给你发来一条消息。",
@@ -444,7 +446,7 @@ export class BotChatService {
   ): Promise<BotMessageHandleResult> {
     const config = this.configStore.load();
     const title = `[飞书对话调研] ${userPrompt.slice(0, 28)}`;
-    const shouldPushPhone = config.runtime.mobilePush.enabled;
+    const shouldPushPhone = config.runtime.mobilePush;
 
     const { sessionId } = await cognition.createAndPrompt({
       title,

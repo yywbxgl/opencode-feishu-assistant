@@ -119,10 +119,10 @@ function parseBulletOrTableMap(sectionLines: string[]): Record<string, string> {
 
 /**
  * Parse a human-edited `STYLE.md` back into a validated `StyleProfile`.
- * Missing fields gracefully fall back to `fallback` (or schema defaults).
+ * Missing fields fall back to schema defaults.
  */
-export function parseStyleMarkdown(markdown: string, fallback?: StyleProfile): StyleProfile {
-  const base = StyleProfileSchema.parse(fallback ?? {});
+export function parseStyleMarkdown(markdown: string): StyleProfile {
+  const base = StyleProfileSchema.parse({});
   const sections = new Map<string, string[]>();
   let currentHeading = "";
 
@@ -354,27 +354,27 @@ export class MemoryFiles {
   }
 
   /**
-   * Load `StyleProfile` with `STYLE.md` as human-editable source of truth.
-   * If `STYLE.md` does not exist yet, auto-bootstraps it from `fallback` (from `config.json`).
+   * Load `StyleProfile` directly from `STYLE.md` (single source of truth).
+   * If `STYLE.md` does not exist yet, auto-bootstraps it with schema defaults.
    */
-  loadStyleProfile(fallback: StyleProfile, opts?: { bootstrapIfMissing?: boolean }): StyleProfile {
+  loadStyleProfile(opts?: { bootstrapIfMissing?: boolean }): StyleProfile {
     if (fs.existsSync(this.paths.stylePath)) {
       try {
         const md = fs.readFileSync(this.paths.stylePath, "utf8");
-        return parseStyleMarkdown(md, fallback);
+        return parseStyleMarkdown(md);
       } catch {
-        return StyleProfileSchema.parse(fallback);
+        return StyleProfileSchema.parse({});
       }
     }
-    const normalized = StyleProfileSchema.parse(fallback);
+    const defaults = StyleProfileSchema.parse({});
     if (opts?.bootstrapIfMissing !== false) {
       try {
-        this.saveStyleProfile(normalized);
+        this.saveStyleProfile(defaults);
       } catch {
         // Non-fatal if directory is read-only
       }
     }
-    return normalized;
+    return defaults;
   }
 
   saveStyleProfile(profile: StyleProfile): string {
@@ -383,13 +383,13 @@ export class MemoryFiles {
     return this.paths.stylePath;
   }
 
-  readStyleMarkdown(fallback: StyleProfile): string {
+  readStyleMarkdown(): string {
     if (!fs.existsSync(this.paths.stylePath)) {
-      const normalized = StyleProfileSchema.parse(fallback);
+      const defaults = StyleProfileSchema.parse({});
       try {
-        this.saveStyleProfile(normalized);
+        this.saveStyleProfile(defaults);
       } catch {
-        return renderStyleMarkdown(normalized);
+        return renderStyleMarkdown(defaults);
       }
     }
     return fs.readFileSync(this.paths.stylePath, "utf8");

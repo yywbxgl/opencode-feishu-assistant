@@ -12,18 +12,17 @@ describe("AssistantScheduler & ActiveHours", () => {
   it("evaluates active hours and weekday restrictions accurately", () => {
     const cfg = {
       enabled: true,
-      timezone: "Asia/Shanghai",
       start: "08:30",
       end: "22:00",
       weekdaysOnly: true,
     };
 
     // 2026-12-25 is Friday; 10:00+08:00 -> inside window
-    expect(isWithinActiveHours(cfg, new Date("2026-12-25T02:00:00Z"))).toBe(true);
+    expect(isWithinActiveHours(cfg, new Date("2026-12-25T02:00:00Z"), "Asia/Shanghai")).toBe(true);
     // 2026-12-25 22:30+08:00 -> outside window
-    expect(isWithinActiveHours(cfg, new Date("2026-12-25T14:30:00Z"))).toBe(false);
+    expect(isWithinActiveHours(cfg, new Date("2026-12-25T14:30:00Z"), "Asia/Shanghai")).toBe(false);
     // 2026-12-26 is Saturday; 10:00+08:00 -> blocked by weekdaysOnly
-    expect(isWithinActiveHours(cfg, new Date("2026-12-26T02:00:00Z"))).toBe(false);
+    expect(isWithinActiveHours(cfg, new Date("2026-12-26T02:00:00Z"), "Asia/Shanghai")).toBe(false);
   });
 
   it("prevents overlapping runs and tracks consecutive error alerts", async () => {

@@ -1,4 +1,4 @@
-import type { FeedTagsArchiveConfig } from "../../config/schema.js";
+import type { ArchiveModuleConfig } from "../../config/schema.js";
 import type { ConfigStore } from "../../config/store.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { createLogger, type Logger } from "../../core/logger.js";
@@ -8,6 +8,10 @@ import type {
   SearchArchiveParams,
 } from "../../core/storage.js";
 import { isBotSender, normalizeArchivedMessage } from "./filters.js";
+
+const DEFAULT_MAX_PAGES_PER_CHAT = 3;
+const DEFAULT_INITIAL_LOOKBACK_HOURS = 72;
+const NOISE_FILTER_ENABLED = true;
 
 export interface ResolvedWatchedChat {
   chatId: string;
@@ -44,10 +48,10 @@ export interface FeedTagGroupOverview {
  */
 export function parseFeedTagMeta(
   tagName: string,
-  feedTagsCfg: FeedTagsArchiveConfig,
+  archiveCfg: Pick<ArchiveModuleConfig, "tagRules">,
 ): { project: string; enabled: boolean; includeBots: boolean } {
   const trimmed = tagName.trim();
-  const explicitRule = feedTagsCfg.tagRules[trimmed];
+  const explicitRule = archiveCfg.tagRules[trimmed];
 
   return {
     project: explicitRule?.project?.trim() || trimmed,
@@ -76,8 +80,8 @@ export class ArchiveService {
 
   /**
    * Resolve watched chats from Feishu automatically:
-   * 1. Dynamic Feishu Feed Groups (会话标签) when `feedTags.enabled = true`
-   * 2. Optional pinned shortcuts (置顶群) when `feedTags.includeShortcuts = true`
+   * 1. Dynamic Feishu Feed Groups (会话标签)
+   * 2. Optional pinned shortcuts (置顶群) when `archive.includeShortcuts = true`
    * Any `chatId` listed in `archive.excludeChatIds` is skipped.
    */
   async resolveEffectiveWatchedChats(): Promise<{
@@ -86,68 +90,64 @@ export class ArchiveService {
   }> {
     const config = this.configStore.load();
     const archiveCfg = config.modules.archive;
-    const feedCfg = archiveCfg.feedTags;
 
     const merged = new Map<string, ResolvedWatchedChat>();
     const excludeChatSet = new Set(archiveCfg.excludeChatIds.map((s) => s.trim()).filter(Boolean));
+    const includeSet = new Set(archiveCfg.includeTags.map((s) => s.trim()).filter(Boolean));
+    const excludeTagSet = new Set(archiveCfg.excludeTags.map((s) => s.trim()).filter(Boolean));
     let discoveredFromTags = 0;
 
-    if (feedCfg.enabled) {
-      const includeSet = new Set(feedCfg.includeTags.map((s) => s.trim()).filter(Boolean));
-      const excludeTagSet = new Set(feedCfg.excludeTags.map((s) => s.trim()).filter(Boolean));
+    try {
+      const groups = await this.lark.listFeedGroups();
+      for (const group of groups) {
+        if (excludeTagSet.has(group.name)) continue;
+        if (includeSet.size > 0 && !includeSet.has(group.name)) continue;
 
-      try {
-        const groups = await this.lark.listFeedGroups();
-        for (const group of groups) {
-          if (excludeTagSet.has(group.name)) continue;
-          if (includeSet.size > 0 && !includeSet.has(group.name)) continue;
+        const meta = parseFeedTagMeta(group.name, archiveCfg);
+        if (!meta.enabled) continue;
 
-          const meta = parseFeedTagMeta(group.name, feedCfg);
-          if (!meta.enabled) continue;
+        const items = await this.lark.listFeedGroupItems(group.groupId);
+        for (const item of items) {
+          if (excludeChatSet.has(item.chatId)) continue;
+          if (merged.has(item.chatId)) continue;
 
-          const items = await this.lark.listFeedGroupItems(group.groupId);
-          for (const item of items) {
-            if (excludeChatSet.has(item.chatId)) continue;
-            if (merged.has(item.chatId)) continue;
-
-            discoveredFromTags += 1;
-            merged.set(item.chatId, {
-              chatId: item.chatId,
-              name: item.chatName || item.chatId,
-              project: meta.project,
-              includeBots: meta.includeBots,
-              source: "feed_tag",
-              tagName: group.name,
-            });
-          }
-        }
-      } catch (err) {
-        this.logger.warn("Failed to auto-discover chats from Feishu feed tags", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-
-      if (feedCfg.includeShortcuts) {
-        try {
-          const shortcuts = await this.lark.listFeedShortcuts();
-          for (const sc of shortcuts) {
-            if (excludeChatSet.has(sc.chatId)) continue;
-            if (merged.has(sc.chatId)) continue;
-
-            discoveredFromTags += 1;
-            merged.set(sc.chatId, {
-              chatId: sc.chatId,
-              name: sc.chatName || sc.chatId,
-              project: "PINNED",
-              includeBots: false,
-              source: "feed_shortcut",
-            });
-          }
-        } catch (err) {
-          this.logger.warn("Failed to read Feishu feed shortcuts", {
-            error: err instanceof Error ? err.message : String(err),
+          discoveredFromTags += 1;
+          merged.set(item.chatId, {
+            chatId: item.chatId,
+            name: item.chatName || item.chatId,
+            project: meta.project,
+            includeBots: meta.includeBots,
+            source: "feed_tag",
+            tagName: group.name,
           });
         }
+      }
+    } catch (err) {
+      this.logger.warn("Failed to auto-discover chats from Feishu feed tags", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    if (archiveCfg.includeShortcuts) {
+      try {
+        const shortcuts = await this.lark.listFeedShortcuts();
+        for (const sc of shortcuts) {
+          if (excludeChatSet.has(sc.chatId)) continue;
+          if (merged.has(sc.chatId)) continue;
+
+          discoveredFromTags += 1;
+          merged.set(sc.chatId, {
+            chatId: sc.chatId,
+            name: sc.chatName || sc.chatId,
+            project: "PINNED",
+            includeBots: false,
+            source: "feed_shortcut",
+          });
+        }
+      } catch (err) {
+        this.logger.warn("Failed to read Feishu feed shortcuts", {
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
@@ -159,14 +159,14 @@ export class ArchiveService {
 
   async listFeedTagGroups(): Promise<FeedTagGroupOverview[]> {
     const config = this.configStore.load();
-    const feedCfg = config.modules.archive.feedTags;
-    const includeSet = new Set(feedCfg.includeTags.map((s) => s.trim()).filter(Boolean));
-    const excludeTagSet = new Set(feedCfg.excludeTags.map((s) => s.trim()).filter(Boolean));
+    const archiveCfg = config.modules.archive;
+    const includeSet = new Set(archiveCfg.includeTags.map((s) => s.trim()).filter(Boolean));
+    const excludeTagSet = new Set(archiveCfg.excludeTags.map((s) => s.trim()).filter(Boolean));
     const groups = await this.lark.listFeedGroups();
     const overview: FeedTagGroupOverview[] = [];
 
     for (const group of groups) {
-      const meta = parseFeedTagMeta(group.name, feedCfg);
+      const meta = parseFeedTagMeta(group.name, archiveCfg);
       const excluded =
         excludeTagSet.has(group.name) || (includeSet.size > 0 && !includeSet.has(group.name));
       const items = await this.lark.listFeedGroupItems(group.groupId);
@@ -189,7 +189,7 @@ export class ArchiveService {
   }): Promise<SyncWatchedChatsResult> {
     const config = this.configStore.load();
     const archiveCfg = config.modules.archive;
-    const maxPages = opts?.maxPagesPerChat ?? archiveCfg.maxPagesPerChat;
+    const maxPages = opts?.maxPagesPerChat ?? DEFAULT_MAX_PAGES_PER_CHAT;
 
     const { chats: targetChats, discoveredFromTags } = await this.resolveEffectiveWatchedChats();
 
@@ -204,7 +204,7 @@ export class ArchiveService {
         const cursor = cursors.get(chat.chatId);
         const startIso = cursor?.lastMessageTime
           ? cursor.lastMessageTime
-          : new Date(Date.now() - archiveCfg.initialLookbackHours * 3600 * 1000).toISOString();
+          : new Date(Date.now() - DEFAULT_INITIAL_LOOKBACK_HOURS * 3600 * 1000).toISOString();
 
         const rawMsgs = await this.lark.listChatMessages({
           chatId: chat.chatId,
@@ -223,7 +223,7 @@ export class ArchiveService {
           if (!chat.includeBots && isBotSender(raw.sender)) {
             continue;
           }
-          const item = normalizeArchivedMessage(raw, chat, archiveCfg.noiseFilterEnabled);
+          const item = normalizeArchivedMessage(raw, chat, NOISE_FILTER_ENABLED);
           if (!item) continue;
           normalized.push(item);
           if (item.createTimeMs >= maxTimeMs && item.createTime) {
