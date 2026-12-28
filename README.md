@@ -107,6 +107,8 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
    ```
 
 > All four core modules (**Inbox Triage**, **Group Memory**, **Daily Digest**, and **Style Learning**, plus **Bot DM**) are enabled by default out of the box. You can review or disable any module anytime via `/feishu-init`.
+>
+> 💡 **Works even better with `opencode-mem`:** Pairing this plugin with **`opencode-mem`** delivers stronger long-term personal-assistant evolution with zero overlap — `opencode-mem` manages cross-project personal memory and dreaming across your OpenCode sessions, while `opencode-feishu-assistant` focuses cleanly on Feishu communication style (`STYLE.md`), local group archive, daily recaps (`daily/YYYY-MM.md`), and living project docs (`projects/*.md`).
 
 ---
 
