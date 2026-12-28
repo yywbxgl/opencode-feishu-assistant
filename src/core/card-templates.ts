@@ -1,3 +1,4 @@
+import { formatPersonalRecapItem, type PersonalRecapItem } from "./memory-files.js";
 import type { DraftRecord, StyleProposalRecord } from "./storage.js";
 
 function truncate(text: string, limit: number): string {
@@ -435,28 +436,79 @@ export function buildAtAllNoticeCard(params: {
   };
 }
 
+export interface ProjectEveningItem {
+  text: string;
+  /** True when this specific item is a notable milestone, key decision, major change, or critical blocker */
+  highlighted?: boolean;
+}
+
+export interface ProjectEveningUpdate {
+  project: string;
+  items: ProjectEveningItem[];
+}
+
 export function buildProjectEveningBriefCard(params: {
   dateLabel: string;
-  projectUpdates: Array<{ project: string; summary: string }>;
-  highlights?: string[];
+  projectUpdates: ProjectEveningUpdate[];
+  notices?: string[];
   emptyNote?: string;
 }): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];
+  const cleanUpdates = params.projectUpdates
+    .map((entry) => {
+      const cleanedItems = entry.items
+        .map((item) => ({
+          text: item.text.replace(/\r?\n+/g, " ").trim(),
+          highlighted: Boolean(item.highlighted),
+        }))
+        .filter((item) => item.text.length > 0);
+      // Sort highlighted items first within each project
+      const orderedItems = [
+        ...cleanedItems.filter((i) => i.highlighted),
+        ...cleanedItems.filter((i) => !i.highlighted),
+      ];
+      return {
+        project: entry.project.trim(),
+        items: orderedItems,
+        hasHighlight: orderedItems.some((i) => i.highlighted),
+      };
+    })
+    .filter((entry) => entry.project.length > 0 && entry.items.length > 0);
+  const cleanNotices = (params.notices ?? []).map((n) => n.trim()).filter(Boolean);
 
-  if (params.projectUpdates.length > 0) {
-    const lines = params.projectUpdates.map((item) => `- **${item.project}**：${item.summary}`);
-    elements.push({
-      tag: "markdown",
-      content: `**项目最新进展**\n${lines.join("\n")}`,
-      text_size: "normal",
-      margin: "0px 0px 10px 0px",
+  // Uniform flat layout across all projects, sorting projects with highlighted items first
+  const orderedUpdates = [
+    ...cleanUpdates.filter((u) => u.hasHighlight),
+    ...cleanUpdates.filter((u) => !u.hasHighlight),
+  ];
+  const highlightedCount = orderedUpdates.reduce(
+    (sum, u) => sum + u.items.filter((i) => i.highlighted).length,
+    0,
+  );
+
+  if (orderedUpdates.length > 0) {
+    orderedUpdates.forEach((entry, idx) => {
+      const itemLines = entry.items.map((item) =>
+        item.highlighted
+          ? `- <font color='orange'>**[重点]**</font> ${item.text}`
+          : `- ${item.text}`,
+      );
+      elements.push({
+        tag: "markdown",
+        content: `**${entry.project}**\n${itemLines.join("\n")}`,
+        text_size: "normal",
+        margin: "0px",
+      });
+      if (idx < orderedUpdates.length - 1) {
+        elements.push({ tag: "hr", margin: "8px 0px" });
+      }
     });
-  } else if (!params.highlights || params.highlights.length === 0) {
+  } else {
     elements.push({
       tag: "column_set",
       flex_mode: "none",
       background_style: "grey-50",
-      margin: "0px 0px 10px 0px",
+      margin: "0px",
       columns: [
         {
           tag: "column",
@@ -478,30 +530,24 @@ export function buildProjectEveningBriefCard(params: {
     });
   }
 
-  if (params.highlights && params.highlights.length > 0) {
+  if (cleanNotices.length > 0) {
+    if (orderedUpdates.length > 0) {
+      elements.push({ tag: "hr", margin: "8px 0px" });
+    }
     elements.push({
-      tag: "column_set",
-      flex_mode: "none",
-      background_style: "orange-50",
-      margin: "0px 0px 10px 0px",
-      columns: [
-        {
-          tag: "column",
-          width: "weighted",
-          weight: 1,
-          padding: "10px 12px",
-          elements: [
-            {
-              tag: "markdown",
-              content: `**今日重点关注**\n${params.highlights.map((h) => `- ${h}`).join("\n")}`,
-              text_size: "normal",
-              margin: "0px",
-            },
-          ],
-        },
-      ],
+      tag: "markdown",
+      content: `<font color='grey'>⚠️ ${cleanNotices.join("；")}</font>`,
+      text_size: "notation",
+      margin: orderedUpdates.length > 0 ? "0px" : "8px 0px 0px 0px",
     });
   }
+
+  const subtitle =
+    orderedUpdates.length === 0
+      ? "今日暂无新增项目群实质讨论"
+      : highlightedCount > 0
+        ? `共 ${orderedUpdates.length} 个项目 · ${highlightedCount} 项重点`
+        : `共 ${orderedUpdates.length} 个项目有动态`;
 
   return {
     schema: "2.0",
@@ -509,7 +555,7 @@ export function buildProjectEveningBriefCard(params: {
     header: {
       template: "indigo",
       title: { tag: "plain_text", content: `项目进展晚报 · ${params.dateLabel}` },
-      subtitle: { tag: "plain_text", content: "基于今日高信噪比项目群讨论自动蒸馏" },
+      subtitle: { tag: "plain_text", content: subtitle },
       text_tag_list: [
         {
           tag: "text_tag",
@@ -528,18 +574,25 @@ export function buildProjectEveningBriefCard(params: {
 
 export function buildPersonalRecapCard(params: {
   dateLabel: string;
-  workItems: string[];
-  communicationItems: string[];
+  items: PersonalRecapItem[];
   emptyNote?: string;
 }): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];
+  const formattedLines = params.items.map(formatPersonalRecapItem).filter(Boolean);
 
-  if (params.workItems.length === 0 && params.communicationItems.length === 0) {
+  if (formattedLines.length > 0) {
+    elements.push({
+      tag: "markdown",
+      content: formattedLines.map((line) => `- ${line}`).join("\n"),
+      text_size: "normal",
+      margin: "0px",
+    });
+  } else {
     elements.push({
       tag: "column_set",
       flex_mode: "none",
       background_style: "grey-50",
-      margin: "0px 0px 10px 0px",
+      margin: "0px",
       columns: [
         {
           tag: "column",
@@ -561,55 +614,10 @@ export function buildPersonalRecapCard(params: {
     });
   }
 
-  if (params.workItems.length > 0) {
-    elements.push({
-      tag: "column_set",
-      flex_mode: "none",
-      background_style: "blue-50",
-      margin: "0px 0px 10px 0px",
-      columns: [
-        {
-          tag: "column",
-          width: "weighted",
-          weight: 1,
-          padding: "10px 12px",
-          elements: [
-            {
-              tag: "markdown",
-              content: `**今天做了什么**\n${params.workItems.map((item) => `- ${item}`).join("\n")}`,
-              text_size: "normal",
-              margin: "0px",
-            },
-          ],
-        },
-      ],
-    });
-  }
-
-  if (params.communicationItems.length > 0) {
-    elements.push({
-      tag: "column_set",
-      flex_mode: "none",
-      background_style: "grey-50",
-      margin: "0px 0px 10px 0px",
-      columns: [
-        {
-          tag: "column",
-          width: "weighted",
-          weight: 1,
-          padding: "10px 12px",
-          elements: [
-            {
-              tag: "markdown",
-              content: `**沟通**\n${params.communicationItems.map((item) => `- ${item}`).join("\n")}`,
-              text_size: "normal",
-              margin: "0px",
-            },
-          ],
-        },
-      ],
-    });
-  }
+  const subtitle =
+    formattedLines.length === 0
+      ? "今日未检测到工作消息或已结束会议"
+      : `共 ${formattedLines.length} 项工作与沟通记录`;
 
   return {
     schema: "2.0",
@@ -617,7 +625,7 @@ export function buildPersonalRecapCard(params: {
     header: {
       template: "turquoise",
       title: { tag: "plain_text", content: `个人工作回顾 · ${params.dateLabel}` },
-      subtitle: { tag: "plain_text", content: "基于今日已核实的飞书工作消息与参会记录整理" },
+      subtitle: { tag: "plain_text", content: subtitle },
       text_tag_list: [
         {
           tag: "text_tag",

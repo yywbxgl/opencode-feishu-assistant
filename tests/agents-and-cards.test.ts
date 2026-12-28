@@ -127,8 +127,17 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
         "project_evening_brief",
         buildProjectEveningBriefCard({
           dateLabel: "2026-12-26",
-          projectUpdates: [{ project: "ALPHA", summary: "完成基线联调" }],
-          highlights: ["需关注 DoIP 超时回归"],
+          projectUpdates: [
+            { project: "BETA", items: [{ text: "常规构建推进" }] },
+            {
+              project: "ALPHA",
+              items: [
+                { text: "测试环境完成冒烟验证" },
+                { text: "完成基线联调并进入封板阶段", highlighted: true },
+              ],
+            },
+          ],
+          notices: ["同步提示：部分群拉取超时"],
         }),
       ],
       [
@@ -143,16 +152,17 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
         "personal_recap",
         buildPersonalRecapCard({
           dateLabel: "2026-12-25",
-          workItems: ["审查了 PR #101"],
-          communicationItems: ["参加排期会"],
+          items: [
+            { topic: "代码评审", detail: "审查了 PR #101 并同步评审意见" },
+            { topic: "排期会", detail: "参加版本排期会（14:00–14:30）确认本周交付节点" },
+          ],
         }),
       ],
       [
         "personal_recap_empty",
         buildPersonalRecapCard({
           dateLabel: "2026-12-26",
-          workItems: [],
-          communicationItems: [],
+          items: [],
           emptyNote: "今日未检测到本人发送的工作消息或已结束会议，无需归档个人日报。",
         }),
       ],
@@ -342,6 +352,57 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
       })),
     );
     expect(validateFeishuCard20(hugeStyleCard)).toEqual([]);
+  });
+
+  it("renders flat per-project bulleted project evening brief and unified personal recap cards", () => {
+    const projectCard = buildProjectEveningBriefCard({
+      dateLabel: "2026-12-28",
+      projectUpdates: [
+        { project: "BETA", items: [{ text: "测试环境常规回归中" }] },
+        {
+          project: "ALPHA",
+          items: [
+            { text: "补充提交压测日志" },
+            { text: "已完成 v2.0 联调并进入封板", highlighted: true },
+          ],
+        },
+      ],
+      notices: ["同步提示：1 个群超时"],
+    });
+    expect(validateFeishuCard20(projectCard)).toEqual([]);
+    expect(JSON.stringify(projectCard.header)).toContain("共 2 个项目 · 1 项重点");
+    const projectBody = projectCard.body as { elements: Record<string, unknown>[] };
+    expect(projectBody.elements.some((e) => e.tag === "column_set")).toBe(false);
+    // Project with highlighted item is placed first, separated by hr from next project
+    const firstProjMd = String(projectBody.elements[0]?.content ?? "");
+    const secondProjMd = String(projectBody.elements[2]?.content ?? "");
+    expect(firstProjMd.startsWith("**ALPHA**\n")).toBe(true);
+    expect(projectBody.elements[1]?.tag).toBe("hr");
+    expect(secondProjMd.startsWith("**BETA**\n")).toBe(true);
+    // Highlighted bullet sorts first within ALPHA with inline orange tag
+    expect(firstProjMd.indexOf("[重点]")).toBeLessThan(firstProjMd.indexOf("补充提交压测日志"));
+    expect(firstProjMd).toContain("- <font color='orange'>**[重点]**</font> 已完成 v2.0 联调并进入封板");
+    expect(firstProjMd).toContain("\n- 补充提交压测日志");
+    expect(JSON.stringify(projectCard)).not.toContain("今日重点关注");
+    // Operational notice is separated into grey notation footer
+    expect(JSON.stringify(projectBody.elements.at(-1))).toContain("同步提示：1 个群超时");
+    expect(projectBody.elements.at(-1)?.text_size).toBe("notation");
+
+    const personalCard = buildPersonalRecapCard({
+      dateLabel: "2026-12-28",
+      items: [
+        { topic: "协议联调", detail: "与测试组排查接口字段问题并在评审会（14:00–14:30）确认兼容方案" },
+        { topic: "周例会", detail: "参加部门例会（10:00–10:30）同步本周进展" },
+      ],
+    });
+    expect(validateFeishuCard20(personalCard)).toEqual([]);
+    expect(JSON.stringify(personalCard.header)).toContain("共 2 项工作与沟通记录");
+    const personalBody = personalCard.body as { elements: Record<string, unknown>[] };
+    expect(personalBody.elements).toHaveLength(1);
+    const personalMd = String(personalBody.elements[0]?.content ?? "");
+    expect(personalMd).toContain("- **协议联调**：与测试组排查接口字段问题并在评审会（14:00–14:30）确认兼容方案");
+    expect(personalMd).not.toContain("今天做了什么");
+    expect(personalMd).not.toContain("**沟通**");
   });
 
   it("rejects malformed Card 2.0 structures (column_set.elements & behaviors on form submit button)", () => {

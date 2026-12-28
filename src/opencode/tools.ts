@@ -321,16 +321,23 @@ export async function registerFeishuTools(
     editor.add({
       name: "push_project_evening_brief",
       description:
-        "Push Card 1 of the daily digest: an independent Feishu Card 2.0 summarizing substantive project updates & highlights (no todos).",
+        "Push Card 1 of the daily digest: an independent Feishu Card 2.0 summarizing substantive project dynamics in a flat list with inline highlights (no todos).",
       input: z.object({
         date_label: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         project_updates: z.array(
           z.object({
             project: z.string().min(1),
-            summary: z.string().min(1),
+            items: z
+              .array(
+                z.object({
+                  text: z.string().min(1),
+                  highlighted: z.boolean().optional(),
+                }),
+              )
+              .min(1),
           }),
         ),
-        highlights: z.array(z.string()).optional(),
+        notices: z.array(z.string()).optional(),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
@@ -338,9 +345,12 @@ export async function registerFeishuTools(
           dateLabel: input.date_label,
           projectUpdates: input.project_updates.map((u) => ({
             project: u.project,
-            summary: u.summary,
+            items: u.items.map((item) => ({
+              text: item.text,
+              highlighted: item.highlighted,
+            })),
           })),
-          highlights: input.highlights,
+          notices: input.notices,
         });
         return jsonContent(res);
       },
@@ -366,15 +376,21 @@ export async function registerFeishuTools(
         "Push Card 2 of the daily digest: a Card 2.0 personal work recap card to the user via bot, and incrementally archive the exact same recap newest-first into monthly local Markdown (`daily/YYYY-MM.md`).",
       input: z.object({
         date_label: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        work_items: z.array(z.string().min(1)).default([]).describe("Concrete work items done today (no todos/next actions)."),
-        communication_items: z.array(z.string().min(1)).default([]).describe("Meaningful meetings or conversations."),
+        items: z
+          .array(
+            z.object({
+              topic: z.string().min(1).describe("Short topic label (4–12 chars)."),
+              detail: z.string().min(1).describe("Factual 1-sentence summary merging work, communication, and meetings for this topic."),
+            }),
+          )
+          .default([])
+          .describe("Merged personal work & communication items for the day (no todos/next actions)."),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
         const res = await runtime.dailyDigest.pushPersonalRecap({
           dateLabel: input.date_label,
-          workItems: input.work_items,
-          communicationItems: input.communication_items,
+          items: input.items,
         });
         return jsonContent(res);
       },

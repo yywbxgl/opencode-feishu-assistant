@@ -226,6 +226,18 @@ export interface DailyRecapSection {
   body: string;
 }
 
+export interface PersonalRecapItem {
+  topic: string;
+  detail: string;
+}
+
+export function formatPersonalRecapItem(item: PersonalRecapItem): string {
+  const topic = item.topic.replace(/\r?\n+/g, " ").trim();
+  const detail = item.detail.replace(/\r?\n+/g, " ").trim();
+  if (topic && detail) return `**${topic}**：${detail}`;
+  return topic ? `**${topic}**` : detail;
+}
+
 function resolveDailyMonthKey(dateOrMonth: string): string {
   const m = dateOrMonth.trim().match(/^(\d{4}-\d{2})/);
   if (m) return m[1]!;
@@ -240,28 +252,9 @@ function buildDefaultDailyHeader(monthKey: string): string {
   ].join("\n");
 }
 
-export function renderDailyRecapBody(params: {
-  workItems: string[];
-  communicationItems: string[];
-}): string {
-  const workItems = params.workItems.map((s) => s.trim()).filter(Boolean);
-  const communicationItems = params.communicationItems.map((s) => s.trim()).filter(Boolean);
-  const blocks: string[] = [];
-  if (workItems.length > 0) {
-    blocks.push(
-      ["**今天做了什么**", ...workItems.map((item) => `- ${item.replace(/\r?\n/g, " ")}`)].join(
-        "\n",
-      ),
-    );
-  }
-  if (communicationItems.length > 0) {
-    blocks.push(
-      ["**沟通**", ...communicationItems.map((item) => `- ${item.replace(/\r?\n/g, " ")}`)].join(
-        "\n",
-      ),
-    );
-  }
-  return blocks.join("\n\n");
+export function renderDailyRecapBody(params: { items: PersonalRecapItem[] }): string {
+  const lines = params.items.map(formatPersonalRecapItem).filter(Boolean);
+  return lines.map((line) => `- ${line}`).join("\n");
 }
 
 export function parseDailyRecapMarkdown(markdown: string): {
@@ -315,8 +308,7 @@ export function upsertDailyRecapMarkdown(
   existingMarkdown: string,
   params: {
     dateLabel: string;
-    workItems: string[];
-    communicationItems: string[];
+    items: PersonalRecapItem[];
   },
 ): {
   markdown: string;
@@ -443,8 +435,7 @@ export class MemoryFiles {
 
   upsertDailyRecap(params: {
     dateLabel: string;
-    workItems: string[];
-    communicationItems: string[];
+    items: PersonalRecapItem[];
   }): {
     filePath: string;
     action: "inserted" | "updated" | "skipped_empty";

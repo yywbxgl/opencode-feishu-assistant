@@ -321,8 +321,7 @@ async function main() {
       memoryFiles.saveStyleProfile(styleProfile);
       const dailyTest = memoryFiles.upsertDailyRecap({
         dateLabel: opts.dateLabel || new Date().toISOString().slice(0, 10),
-        workItems: ["[Smoke Check] 校验本地 Markdown 归档写入"],
-        communicationItems: [],
+        items: [{ topic: "Smoke Check", detail: "校验本地 Markdown 归档写入" }],
       });
 
       // Validate all built-in Card 2.0 templates locally (including oversized field truncation)
@@ -345,15 +344,14 @@ async function main() {
         "ProjectEveningBriefCard",
         buildProjectEveningBriefCard({
           dateLabel: "2026-12-28",
-          projectUpdates: [{ project: "SMOKE", summary: "校验通过" }],
+          projectUpdates: [{ project: "SMOKE", items: [{ text: "校验通过", highlighted: true }] }],
         }),
       );
       assertValidCard20(
         "PersonalRecapCard",
         buildPersonalRecapCard({
           dateLabel: "2026-12-28",
-          workItems: ["校验卡片结构"],
-          communicationItems: [],
+          items: [{ topic: "卡片校验", detail: "校验卡片结构" }],
         }),
       );
       const checkProposal = {
@@ -410,8 +408,12 @@ async function main() {
 
         const recapCard = buildPersonalRecapCard({
           dateLabel: opts.dateLabel || new Date().toISOString().slice(0, 10),
-          workItems: [`[Smoke Test ${stamp}] 完成 opencode-feishu-assistant 端到端冒烟校验`],
-          communicationItems: ["仅向本人 Bot 私聊推送演练卡片，无任何外部发送"],
+          items: [
+            {
+              topic: `Smoke Test ${stamp}`,
+              detail: "完成 opencode-feishu-assistant 端到端冒烟校验，仅向本人 Bot 私聊推送演练卡片，无任何外部发送",
+            },
+          ],
         });
         assertValidCard20("SmokeRecapCard", recapCard);
         const sentRecap = await lark.sendCardAsBot({

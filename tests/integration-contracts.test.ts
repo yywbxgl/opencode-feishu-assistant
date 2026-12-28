@@ -333,16 +333,19 @@ describe("Cross-Module Real-Contract Integration Pipelines", () => {
               return {
                 text: JSON.stringify({
                   patch: { currentBaseline: "v2.4 主线冒烟通过" },
-                  eveningSummary: "v2.4 已合入主线并通过冒烟。",
-                  highlights: ["v2.4 可进入提测"],
+                  items: [
+                    { text: "v2.4 已合入主线并通过冒烟，可进入提测阶段", highlighted: true },
+                  ],
                 }),
               };
             }
             personalPrompts.push(prompt);
             return {
               text: JSON.stringify({
-                workItems: ["定位 ALPHA DoIP 超时问题并提交修复补丁"],
-                communicationItems: ["参加诊断架构评审会（14:00–14:45），确认 Q1 切换新网关框架"],
+                items: [
+                  { topic: "ALPHA 超时排查", detail: "定位 ALPHA DoIP 超时问题并提交修复补丁" },
+                  { topic: "诊断架构评审会", detail: "参加评审会（14:00–14:45），确认 Q1 切换新网关框架" },
+                ],
               }),
             };
           }),

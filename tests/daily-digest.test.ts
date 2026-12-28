@@ -181,8 +181,9 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
 
     const delivered = await deliverPersonalRecapCard(lark, {
       dateLabel: "2026-12-26",
-      workItems: ["提交了 DoIP 修复"],
-      communicationItems: ["参加架构评审会"],
+      items: [
+        { topic: "DoIP 修复", detail: "提交了 DoIP 修复并参加架构评审会" },
+      ],
     });
     expect(delivered.ok).toBe(true);
     expect(delivered.messageId).toBe("om_recap_bot");
@@ -290,11 +291,16 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
 
     const card = buildPersonalRecapCard({
       dateLabel: "2026-12-25",
-      workItems: ["完成 DoIP 审查"],
-      communicationItems: ["参加排期会"],
+      items: [
+        { topic: "DoIP 审查", detail: "完成 DoIP 审查并在排期会同步状态" },
+      ],
     });
     expect((card.config as Record<string, unknown>).width_mode).toBe("fill");
     expect((card.header as Record<string, unknown>).template).toBe("turquoise");
+    expect(JSON.stringify(card.header)).toContain("共 1 项工作与沟通记录");
+    expect(JSON.stringify(card)).toContain("**DoIP 审查**：完成 DoIP 审查并在排期会同步状态");
+    expect(JSON.stringify(card)).not.toContain("今天做了什么");
+    expect(JSON.stringify(card)).not.toContain("**沟通**");
 
     const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
       if (args.includes("status")) {
@@ -322,8 +328,9 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     const expectedMonthPath = path.join(cfgStore.paths.dailyDir, "2026-12.md");
     const first = await digest.pushPersonalRecap({
       dateLabel: "2026-12-24",
-      workItems: ["梳理模块接口"],
-      communicationItems: ["与架构组对齐方案"],
+      items: [
+        { topic: "模块接口", detail: "梳理模块接口并与架构组对齐方案" },
+      ],
     });
     expect(first.ok).toBe(true);
     expect(first.dailyAction).toBe("inserted");
@@ -331,15 +338,18 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
 
     const second = await digest.pushPersonalRecap({
       dateLabel: "2026-12-25",
-      workItems: ["完成 DoIP 审查"],
-      communicationItems: ["参加排期会"],
+      items: [
+        { topic: "DoIP 审查", detail: "完成 DoIP 审查" },
+        { topic: "排期会", detail: "参加排期会" },
+      ],
     });
     expect(second.dailyAction).toBe("inserted");
 
     const updated = await digest.pushPersonalRecap({
       dateLabel: "2026-12-25",
-      workItems: ["完成 DoIP 审查并合入修复"],
-      communicationItems: [],
+      items: [
+        { topic: "DoIP 审查", detail: "完成 DoIP 审查并合入修复" },
+      ],
     });
     expect(updated.dailyAction).toBe("updated");
 

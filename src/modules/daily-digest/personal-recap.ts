@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { buildPersonalRecapCard } from "../../core/card-templates.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
+import type { PersonalRecapItem } from "../../core/memory-files.js";
 import { isNoiseMessage } from "../archive/filters.js";
 
 export interface TargetDateWindow {
@@ -380,8 +381,7 @@ export async function deliverPersonalRecapCard(
   lark: LarkCliClient,
   params: {
     dateLabel: string;
-    workItems: string[];
-    communicationItems: string[];
+    items: PersonalRecapItem[];
   },
 ): Promise<{ ok: boolean; messageId: string | null }> {
   const identity = await lark.getSelfIdentity();

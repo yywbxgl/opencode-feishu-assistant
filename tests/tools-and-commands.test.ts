@@ -510,8 +510,12 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
 
     const pushBriefRes = await invokeTool(tools, "push_project_evening_brief", {
       date_label: "2026-12-27",
-      project_updates: [{ project: "ALPHA", summary: "完成网关超时定位" }],
-      highlights: ["已出修复方案"],
+      project_updates: [
+        {
+          project: "ALPHA",
+          items: [{ text: "完成网关超时定位，已出修复方案", highlighted: true }],
+        },
+      ],
     });
     expect(pushBriefRes.ok).toBe(true);
 
@@ -524,8 +528,9 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
 
     const pushRecapRes = await invokeTool(tools, "push_personal_recap", {
       date_label: "2026-12-27",
-      work_items: ["完成 SOMEIP 路由表联调"],
-      communication_items: ["在 ALPHA 核心群同步进展"],
+      items: [
+        { topic: "SOMEIP 联调", detail: "完成 SOMEIP 路由表联调并在 ALPHA 核心群同步进展" },
+      ],
     });
     expect(pushRecapRes.ok).toBe(true);
     expect(fs.readFileSync(path.join(runtime.configStore.paths.dailyDir, "2026-12.md"), "utf8")).toContain(

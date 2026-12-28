@@ -102,16 +102,16 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
 
     const rNov = mem.upsertDailyRecap({
       dateLabel: "2026-11-30",
-      workItems: ["完成 11 月里程碑收尾"],
-      communicationItems: [],
+      items: [{ topic: "月度收尾", detail: "完成 11 月里程碑收尾" }],
     });
     expect(rNov.action).toBe("inserted");
     expect(rNov.filePath).toBe(path.join(paths.dailyDir, "2026-11.md"));
 
     const r1 = mem.upsertDailyRecap({
       dateLabel: "2026-12-24",
-      workItems: ["排查构建失败"],
-      communicationItems: ["与 QA 对齐提测节奏"],
+      items: [
+        { topic: "构建排查", detail: "排查构建失败并与 QA 对齐提测节奏" },
+      ],
     });
     expect(r1.action).toBe("inserted");
     expect(r1.filePath).toBe(path.join(paths.dailyDir, "2026-12.md"));
@@ -124,22 +124,22 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
 
     const r2 = mem.upsertDailyRecap({
       dateLabel: "2026-12-26",
-      workItems: ["完成接口评审"],
-      communicationItems: [],
+      items: [{ topic: "接口评审", detail: "完成接口评审" }],
     });
     expect(r2.action).toBe("inserted");
 
     const r3 = mem.upsertDailyRecap({
       dateLabel: "2026-12-25",
-      workItems: ["合并诊断补丁"],
-      communicationItems: ["参加周会"],
+      items: [
+        { topic: "诊断补丁", detail: "合并诊断补丁" },
+        { topic: "周会", detail: "参加周会" },
+      ],
     });
     expect(r3.action).toBe("inserted");
 
     const r4 = mem.upsertDailyRecap({
       dateLabel: "2026-12-25",
-      workItems: ["合并诊断补丁并验证回归"],
-      communicationItems: [],
+      items: [{ topic: "诊断补丁", detail: "合并诊断补丁并验证回归" }],
     });
     expect(r4.action).toBe("updated");
 
@@ -150,14 +150,13 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
 
     const parsed = parseDailyRecapMarkdown(mem.readDailyMarkdown("2026-12"));
     expect(parsed.sections.map((s) => s.date)).toEqual(["2026-12-26", "2026-12-25", "2026-12-24"]);
-    expect(parsed.sections[1]!.body).toContain("合并诊断补丁并验证回归");
+    expect(parsed.sections[1]!.body).toContain("**诊断补丁**：合并诊断补丁并验证回归");
     expect(parsed.sections[1]!.body).not.toContain("参加周会");
     expect(parsed.sections[2]!.body).toContain("已手动补充原因");
 
     const skipped = upsertDailyRecapMarkdown(mem.readDailyMarkdown("2026-12"), {
       dateLabel: "2026-12-27",
-      workItems: [],
-      communicationItems: [],
+      items: [],
     });
     expect(skipped.action).toBe("skipped_empty");
   });

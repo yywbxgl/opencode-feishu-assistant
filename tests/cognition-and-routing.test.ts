@@ -244,13 +244,15 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
               currentBaseline: "DoIP 超时修复已合入主线",
               addRecentUpdates: [{ date: "2026-12-27", summary: "合入 DoIP 超时修复" }],
             },
-            eveningSummary: "DoIP 超时修复已合入主线。",
-            highlights: ["主线已合并"],
+            items: [
+              { text: "DoIP 超时修复已合入主线", highlighted: true },
+            ],
           });
         }
         return schema.parse({
-          workItems: ["完成 ALPHA 诊断组 DoIP 超时修复代码评审"],
-          communicationItems: ["在 ALPHA 诊断组同步评审结论"],
+          items: [
+            { topic: "DoIP 代码评审", detail: "完成 ALPHA 诊断组 DoIP 超时修复代码评审并同步结论" },
+          ],
         });
       }),
       classify: vi.fn(async () => ({ value: "ok" })),
