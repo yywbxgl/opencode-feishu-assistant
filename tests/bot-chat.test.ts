@@ -282,6 +282,125 @@ describe("Bidirectional Owner-Only BotChat (BotMessageRouter + BotChatService)",
     await new Promise((r) => setTimeout(r, 20));
     expect(botTexts.some((t) => t.includes("未发现内存泄漏"))).toBe(true);
 
+    // 5. Replying to an already-resolved (rejected/sent) draft card informs user directly without L2 escalation
+    const textsBeforeResolvedReply = botTexts.length;
+    const resResolved = await botChat.handleOwnerMessage({
+      eventId: "e5",
+      messageId: "m5",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "重新推送卡片",
+      replyTo: createdDraft.notifyMessageId,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    expect(resResolved.ok).toBe(true);
+    expect(botTexts.length).toBe(textsBeforeResolvedReply + 1);
+    expect(botTexts.at(-1)).toContain("已丢弃，无法再修改");
+    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
+
+    const rewrittenDraft = storage.listDrafts({ status: "pending" }).drafts[0]!;
+    storage.markDraftSent(rewrittenDraft.draftId, { sentMessageId: "om_sent_99" });
+    await botChat.handleOwnerMessage({
+      eventId: "e5b",
+      messageId: "m5b",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "重新推送卡片",
+      replyTo: rewrittenDraft.botNotifyMessageId,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    expect(botTexts.at(-1)).toContain("已发送，无法再修改");
+    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
+
+    // 6. Manual commands suppress redundant text when cards are already pushed, and send concise Chinese hints otherwise
+    runJobSpy.mockImplementation(async (jobId: string) => {
+      if (jobId === "style-review") return "pushed stateless style proposal stp_123 (4 change(s))";
+      if (jobId === "daily-digest") return "completed stateless digest (projects=1, personal=true)";
+      if (jobId === "inbox-poll") return "no new direct messages";
+      return "ok";
+    });
+    const textsBeforeCmds = botTexts.length;
+    await botChat.handleOwnerMessage({
+      eventId: "e6",
+      messageId: "m6",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "风格",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    await botChat.handleOwnerMessage({
+      eventId: "e7",
+      messageId: "m7",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "晚报",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    // Both pushed cards -> zero redundant text messages
+    expect(botTexts.length).toBe(textsBeforeCmds);
+
+    await botChat.handleOwnerMessage({
+      eventId: "e8",
+      messageId: "m8",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "巡检",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    expect(botTexts.at(-1)).toBe("收件箱巡检完成：暂无新的未读私聊或 @消息。");
+
+    runJobSpy.mockResolvedValueOnce("error: lark-cli failed: api(9499): too many request");
+    const errRes = await botChat.handleOwnerMessage({
+      eventId: "e9",
+      messageId: "m9",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "风格",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    expect(errRes.ok).toBe(false);
+    expect(botTexts.at(-1)).toBe("风格复盘失败：lark-cli failed: api(9499): too many request");
+
     storage.close();
   });
 });

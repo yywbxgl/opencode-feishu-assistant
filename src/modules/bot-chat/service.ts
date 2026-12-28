@@ -41,6 +41,88 @@ function isExplicitRewriteCue(text: string): boolean {
   );
 }
 
+const JOB_LABELS: Record<"inbox-poll" | "daily-digest" | "style-review", string> = {
+  "inbox-poll": "收件箱巡检",
+  "daily-digest": "每日晚报",
+  "style-review": "风格复盘",
+};
+
+/**
+ * Translate raw scheduler job output into a concise Chinese reply for Bot DM,
+ * or return `null` when the job already pushed Feishu card(s) to avoid redundant noise.
+ */
+export function formatManualJobReply(
+  jobId: "inbox-poll" | "daily-digest" | "style-review",
+  rawOutput: string,
+): string | null {
+  const label = JOB_LABELS[jobId];
+  const out = rawOutput.trim();
+  if (!out) return null;
+
+  if (/^(?:error:|lark-cli failed:|lark-cli API error:)/i.test(out)) {
+    const cleanErr = out.replace(/^error:\s*/i, "").trim();
+    return `${label}失败：${cleanErr}`;
+  }
+
+  if (jobId === "style-review") {
+    if (/^pushed stateless style proposal\b/i.test(out)) {
+      return null;
+    }
+    if (/^insufficient samples\b/i.test(out)) {
+      return "风格复盘完成：近期有效样本不足，暂无需更新。";
+    }
+    if (/no incremental changes/i.test(out)) {
+      return "风格复盘完成：近期回复与现有风格基本一致，暂无增量建议。";
+    }
+    if (/^dispatched style review\b/i.test(out)) {
+      return "风格复盘已转交后台分析，如有改进建议将推送确认卡片。";
+    }
+    return `风格复盘完成：${out}`;
+  }
+
+  if (jobId === "daily-digest") {
+    const hasNotices = /\bnotices=/.test(out);
+    if (/^completed stateless digest\b/i.test(out)) {
+      const hasProjects = /\bprojects=[1-9]\d*/.test(out);
+      const hasPersonal = /\bpersonal=true\b/.test(out);
+      if (hasProjects || hasPersonal || hasNotices) {
+        return null;
+      }
+      return "每日晚报完成：暂无可推送的新增内容。";
+    }
+    if (/^no new project or personal activity\b/i.test(out)) {
+      if (hasNotices) return null;
+      return "每日晚报：该日期暂无新增项目群讨论或个人工作记录。";
+    }
+    if (/^dispatched digest\b/i.test(out)) {
+      return "每日晚报已转交后台生成，完成后将自动推送卡片。";
+    }
+    return `每日晚报完成：${out}`;
+  }
+
+  // inbox-poll
+  if (/^no new direct messages$/i.test(out)) {
+    return "收件箱巡检完成：暂无新的未读私聊或 @消息。";
+  }
+  if (/^pushed \d+ @all notice/i.test(out)) {
+    return null;
+  }
+  if (/^handled via L1 stateless\b/i.test(out)) {
+    if (/\b(?:drafted|atAll)=[1-9]\d*/.test(out)) {
+      return null;
+    }
+    return "收件箱巡检完成：已检查新消息，暂无需要建草稿的事项。";
+  }
+  const dispatchMatch = out.match(/dispatched (\d+) direct message/i);
+  if (dispatchMatch) {
+    if (/\b(?:drafted|atAll)=[1-9]\d*/.test(out)) {
+      return null;
+    }
+    return `收件箱巡检完成：发现 ${dispatchMatch[1]} 条需深度研判的消息，正在后台处理，完成后会推送审批卡片。`;
+  }
+  return `收件箱巡检完成：${out}`;
+}
+
 export class BotChatService {
   private readonly storage: AssistantStorage;
   private readonly lark: LarkCliClient;
@@ -145,41 +227,65 @@ export class BotChatService {
     }
 
     if (/^(triage|巡检)$/i.test(text)) {
-      const out = this.jobRunner ? await this.jobRunner.runJob("inbox-poll") : "调度器未就绪";
-      const msg = `收件箱巡检完成：${out}`;
-      await this.replyToOwner(msg, replyKey);
-      return { ok: true, replyText: msg };
+      if (!this.jobRunner) {
+        const msg = "收件箱巡检失败：调度器未就绪。";
+        await this.replyToOwner(msg, replyKey);
+        return { ok: false, replyText: msg };
+      }
+      const out = await this.jobRunner.runJob("inbox-poll");
+      const msg = formatManualJobReply("inbox-poll", out);
+      if (msg) {
+        await this.replyToOwner(msg, replyKey);
+      }
+      return { ok: !/^error:/i.test(out.trim()), replyText: msg ?? undefined };
     }
 
     const digestMatch = text.match(/^(?:digest|晚报)(?:\s+(\d{4}-\d{2}-\d{2}))?$/i);
     if (digestMatch) {
+      if (!this.jobRunner) {
+        const msg = "每日晚报失败：调度器未就绪。";
+        await this.replyToOwner(msg, replyKey);
+        return { ok: false, replyText: msg };
+      }
       const dateLabel = digestMatch[1];
-      const out = this.jobRunner
-        ? await this.jobRunner.runJob("daily-digest", dateLabel)
-        : "调度器未就绪";
-      const msg = `每日晚报执行完成：${out}`;
-      await this.replyToOwner(msg, replyKey);
-      return { ok: true, replyText: msg };
+      const out = await this.jobRunner.runJob("daily-digest", dateLabel);
+      const msg = formatManualJobReply("daily-digest", out);
+      if (msg) {
+        await this.replyToOwner(msg, replyKey);
+      }
+      return { ok: !/^error:/i.test(out.trim()), replyText: msg ?? undefined };
     }
 
     if (/^(style|风格|风格复盘)$/i.test(text)) {
-      const out = this.jobRunner ? await this.jobRunner.runJob("style-review") : "调度器未就绪";
-      const msg = `风格复盘完成：${out}`;
-      await this.replyToOwner(msg, replyKey);
-      return { ok: true, replyText: msg };
+      if (!this.jobRunner) {
+        const msg = "风格复盘失败：调度器未就绪。";
+        await this.replyToOwner(msg, replyKey);
+        return { ok: false, replyText: msg };
+      }
+      const out = await this.jobRunner.runJob("style-review");
+      const msg = formatManualJobReply("style-review", out);
+      if (msg) {
+        await this.replyToOwner(msg, replyKey);
+      }
+      return { ok: !/^error:/i.test(out.trim()), replyText: msg ?? undefined };
     }
 
-    const cognition = this.cognitionGetter?.() ?? null;
-    if (!cognition) {
-      const msg = "OpenCode 认知引擎尚未就绪，请稍后再试。";
-      await this.replyToOwner(msg, replyKey);
-      return { ok: false, replyText: msg };
-    }
-
-    // 2. Direct reply to a pending draft card -> instant draft rewrite
+    // 2. Direct reply to a draft card -> rewrite if pending; inform user directly if already resolved
     if (event.replyTo) {
       const linkedDraft = this.storage.getDraftByNotifyMessageId(event.replyTo);
-      if (linkedDraft && linkedDraft.status === "pending") {
+      if (linkedDraft) {
+        if (linkedDraft.status !== "pending") {
+          const statusLabel = linkedDraft.status === "sent" ? "已发送" : "已丢弃";
+          const msg = `该回复草稿（${linkedDraft.draftId}）${statusLabel}，无法再修改。`;
+          await this.replyToOwner(msg, replyKey);
+          return { ok: true, replyText: msg };
+        }
+        const cognition = this.cognitionGetter?.() ?? null;
+        if (!cognition) {
+          const msg = "OpenCode 认知引擎尚未就绪，请稍后再试。";
+          await this.replyToOwner(msg, replyKey);
+          return { ok: false, replyText: msg };
+        }
         const res = await this.inbox.rewriteDraftWithInstruction({
           draftId: linkedDraft.draftId,
           instruction: text,
@@ -188,6 +294,13 @@ export class BotChatService {
         await this.replyToOwner(res.message, replyKey);
         return { ok: res.ok, replyText: res.message };
       }
+    }
+
+    const cognition = this.cognitionGetter?.() ?? null;
+    if (!cognition) {
+      const msg = "OpenCode 认知引擎尚未就绪，请稍后再试。";
+      await this.replyToOwner(msg, replyKey);
+      return { ok: false, replyText: msg };
     }
 
     // 3. Explicit rewrite cue referencing latest pending draft

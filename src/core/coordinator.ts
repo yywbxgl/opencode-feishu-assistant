@@ -148,13 +148,20 @@ class AssistantRuntimeImpl implements AssistantRuntime {
         runJob: async (jobId, arg) => {
           this.configureJobsFromConfig();
           if (jobId === "daily-digest" && arg && this.cognitiveRuntime) {
-            const res = await this.dailyDigest.runDailyDigestCycle(this.cognitiveRuntime, {
-              dateLabel: arg,
-            });
-            return res.summary;
+            try {
+              const res = await this.dailyDigest.runDailyDigestCycle(this.cognitiveRuntime, {
+                dateLabel: arg,
+              });
+              return res.summary;
+            } catch (err) {
+              return `error: ${err instanceof Error ? err.message : String(err)}`;
+            }
           }
           const run = await this.scheduler.runNow(jobId, { manual: true });
-          return run.summary || run.error || run.status;
+          if (run.status === "error") {
+            return `error: ${run.error || "unknown error"}`;
+          }
+          return run.summary || run.status;
         },
         getStatusSummary: async () => {
           const cfg = this.getConfig();

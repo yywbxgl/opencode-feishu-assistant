@@ -6,9 +6,9 @@
 
 # opencode-feishu-assistant
 
-**Turn Feishu / Lark into your personal AI assistant — natively inside OpenCode.**
+**A self-evolving personal Feishu / Lark AI assistant built on OpenCode.**
 
-*Smart inbox replies with your approval · Searchable group memory · Daily work & project digests · Adapts to your writing style*
+*Context-aware reply drafts (your approval first) · Living project memory · Daily project & work digests · Learns your personal style*
 
 <p>
   <a href="https://www.npmjs.com/package/opencode-feishu-assistant"><img src="https://img.shields.io/npm/v/opencode-feishu-assistant?color=369eff&label=npm&labelColor=111827&logo=npm&style=flat-square" alt="npm version" /></a>
@@ -30,7 +30,7 @@
 
 ---
 
-Stay focused in your code while OpenCode watches your Feishu / Lark inbox, digs up context from past chats and repos, drafts replies in your voice, and summarizes your day — **without ever sending a single message without your click.**
+A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches unread DMs and `@mentions`, digs through past chats, local codebases, and project docs, and sends editable reply cards straight to your Feishu — **nothing is ever sent until you review and click Approve**. Over time, it continuously distills project knowledge from your work groups and learns your tone and terminology from your replies and edits, becoming **an assistant that understands you better every day**.
 
 ## Why This Plugin
 

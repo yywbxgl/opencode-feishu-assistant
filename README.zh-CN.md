@@ -6,9 +6,9 @@
 
 # opencode-feishu-assistant
 
-**在 OpenCode 里拥有你的个人飞书 / Lark AI 助理**
+**基于 OpenCode、越用越懂你的飞书 / Lark 个人 AI 助理**
 
-*收件箱自动草拟回复（确认后再发） · 标签驱动群聊记忆 · 每日项目与个人晚报 · 自动学习你的说话风格*
+*消息自动研判拟稿（审批后再发） · 持续沉淀项目知识 · 每日项目与个人晚报 · 不断学习你的表达风格*
 
 <p>
   <a href="https://www.npmjs.com/package/opencode-feishu-assistant"><img src="https://img.shields.io/npm/v/opencode-feishu-assistant?color=369eff&label=npm&labelColor=111827&logo=npm&style=flat-square" alt="npm version" /></a>
@@ -30,7 +30,7 @@
 
 ---
 
-专心写代码，把飞书消息交给 OpenCode：它会自动关注未读私聊和 `@你` 的消息，主动翻历史记录、查代码和文档，把拟好的回复推到你的飞书里——**你看过、改完、点了发送才真正发出去，AI 永远不会擅自替你回消息。**
+一个基于 OpenCode、可持续进化的飞书个人助理。它会自动关注未读私聊和 `@你` 的消息，主动翻查历史记录、代码库与项目文档，把拟好的回复卡片推到你的飞书——**经你审阅修改、点击确认后再以本人身份发出，绝不擅自代发**；同时持续从工作飞书群中沉淀并更新项目知识，从你的日常回复与改稿反馈中学习你的说话风格，成为一个**越用越懂你、越用越顺手**的个人助手。
 
 ## 核心亮点
 
