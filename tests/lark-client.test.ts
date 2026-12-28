@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { LarkCliClient, LarkCliError, type LarkCommandRunner } from "../src/core/lark-client.js";
 
@@ -122,5 +123,48 @@ describe("LarkCliClient", () => {
     expect(sentTexts[0]).toContain("飞书卡片发送失败");
     expect(sentTexts[0]).toContain("测试卡片");
     expect(sentTexts[0]).toContain("200621");
+  });
+
+  it("downloads message attachments via argv into a safe sanitized path", async () => {
+    const observedArgs: string[][] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      observedArgs.push(args);
+      const outIdx = args.indexOf("--output");
+      const output = outIdx >= 0 ? args[outIdx + 1] : "";
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          data: { saved_path: output, size_bytes: 4096 },
+        }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const res = await client.downloadMessageResource({
+      messageId: "om_attach_1",
+      fileKey: "file_v3_xyz",
+      type: "file",
+      filename: "../../evil/path/crash.log",
+      sessionId: "ses_dl_unit",
+    });
+
+    try {
+      expect(res.sizeBytes).toBe(4096);
+      expect(res.workspaceDir.endsWith("ses_dl_unit")).toBe(true);
+      expect(res.savedPath).not.toContain("..");
+      expect(res.savedPath.endsWith("om_attach_1_file_v3_xyz_crash.log")).toBe(true);
+      expect(observedArgs[0]).toContain("+messages-resources-download");
+      expect(observedArgs[0]).toContain("--message-id");
+      expect(observedArgs[0]).toContain("om_attach_1");
+      expect(observedArgs[0]).toContain("--file-key");
+      expect(observedArgs[0]).toContain("file_v3_xyz");
+      expect(observedArgs[0]).toContain("--type");
+      expect(observedArgs[0]).toContain("file");
+    } finally {
+      fs.rmSync(res.workspaceDir, { recursive: true, force: true });
+    }
   });
 });

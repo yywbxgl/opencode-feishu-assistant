@@ -404,4 +404,134 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(round2.directMessages.map((m) => m.messageId)).toEqual(["om_backlog_2"]);
     expect(storage.getKv("poll_cursor_iso")).not.toBe(originalCursor);
   });
+
+  it("resolves out-of-window reply_to attachments in getMessageContext and escalates quoted attachments to L2", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-reply-ref-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    cfgStore.update((cfg) => {
+      cfg.modules.inbox.skipReadByMe = false;
+      cfg.modules.inbox.skipRepliedByMe = false;
+      cfg.runtime.cognitionMode = "auto";
+      cfg.runtime.smartInboxRouting = true;
+    });
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search") && args.includes("p2p")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_ask_log",
+                  chat_id: "oc_dev",
+                  chat_type: "p2p",
+                  sender: { id: "ou_dev", name: "Alice", sender_type: "user" },
+                  msg_type: "text",
+                  reply_to: "om_old_file",
+                  create_time: "2026-12-27T10:00:00Z",
+                  content: "帮我看下这个日志里的超时原因",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+chat-messages-list")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_ask_log",
+                  msg_type: "text",
+                  reply_to: "om_old_file",
+                  sender: { id: "ou_dev", name: "Alice", sender_type: "user" },
+                  create_time: "2026-12-27T10:00:00Z",
+                  content: "帮我看下这个日志里的超时原因",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-mget")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_old_file",
+                  msg_type: "file",
+                  sender: { id: "ou_dev", name: "Alice", sender_type: "user" },
+                  create_time: "2026-12-27T09:00:00Z",
+                  content: '<file key="file_v3_log1" name="doip_trace.log"/>',
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+
+    // 1. Direct getMessageContext resolves out-of-window reply_to via mgetMessages
+    const ctx = await inbox.getMessageContext({ chatId: "oc_dev", replyTo: "om_old_file", limit: 8 });
+    expect(ctx.referencedMessages).toHaveLength(1);
+    expect(ctx.referencedMessages[0]?.message_id).toBe("om_old_file");
+    expect(String(ctx.referencedMessages[0]?.content ?? "")).toContain("doip_trace.log");
+
+    // 2. Poll cycle deterministically escalates quoted attachment directly to L2 without calling L1 stateless router
+    const generateStructured = vi.fn();
+    let capturedPrompt = "";
+    const createAndPrompt = vi.fn(async (params: { promptBuilder: (sid: string) => string }) => {
+      capturedPrompt = params.promptBuilder("ses_l2_attach");
+      return { sessionId: "ses_l2_attach" };
+    });
+    const res = await inbox.runPollCycle({
+      hasStatelessGeneration: () => true,
+      generateStructured,
+      createAndPrompt,
+      sendPhonePush: vi.fn(async () => {}),
+      clearPhonePush: vi.fn(async () => {}),
+    });
+
+    expect(generateStructured).not.toHaveBeenCalled();
+    expect(createAndPrompt).toHaveBeenCalledTimes(1);
+    expect(res.sessionId).toBe("ses_l2_attach");
+    expect(capturedPrompt).toContain('"reply_to": "om_old_file"');
+    expect(capturedPrompt).toContain("feishu_download_message_resource");
+  });
 });

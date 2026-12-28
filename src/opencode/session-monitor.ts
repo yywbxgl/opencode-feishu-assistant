@@ -1,5 +1,6 @@
+import fs from "node:fs";
 import type { Plugin } from "@opencode/plugin";
-import type { LarkCliClient } from "../core/lark-client.js";
+import { resolveSessionResourceDir, type LarkCliClient } from "../core/lark-client.js";
 import { createLogger, type Logger } from "../core/logger.js";
 
 export type MonitoredEventType =
@@ -85,6 +86,7 @@ export class BackgroundSessionMonitor {
   private readonly logger: Logger;
   private readonly tracked = new Map<string, TrackedSession>();
   private readonly watchdogOverrides: Record<string, number>;
+  private readonly resourceRootDir?: string;
   private pushAdapter: MobilePushAdapter | null = null;
   private abortController: AbortController | null = null;
 
@@ -94,12 +96,14 @@ export class BackgroundSessionMonitor {
       logger?: Logger;
       watchdogMs?: Record<string, number>;
       pushAdapter?: MobilePushAdapter;
+      resourceRootDir?: string;
     },
   ) {
     this.lark = lark;
     this.logger = opts?.logger ?? createLogger("session-monitor");
     this.watchdogOverrides = opts?.watchdogMs ?? {};
     this.pushAdapter = opts?.pushAdapter ?? null;
+    this.resourceRootDir = opts?.resourceRootDir;
   }
 
   setPushAdapter(adapter: MobilePushAdapter | null): void {
@@ -333,5 +337,13 @@ export class BackgroundSessionMonitor {
       existing.timer = null;
     }
     this.tracked.delete(sessionId);
+    try {
+      fs.rmSync(resolveSessionResourceDir(sessionId, this.resourceRootDir), {
+        recursive: true,
+        force: true,
+      });
+    } catch {
+      // Best-effort temp cleanup
+    }
   }
 }

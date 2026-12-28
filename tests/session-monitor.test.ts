@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
+import { LarkCliClient, resolveSessionResourceDir, type LarkCommandRunner } from "../src/core/lark-client.js";
 import { BackgroundSessionMonitor } from "../src/opencode/session-monitor.js";
 
 describe("BackgroundSessionMonitor", () => {
@@ -142,5 +145,39 @@ describe("BackgroundSessionMonitor", () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toContain("收件箱回复草拟执行超时未完成");
     expect(alerts[0]).toContain("ses_stuck");
+  });
+
+  it("removes per-session downloaded attachment directory when a background task finishes", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-res-cleanup-"));
+    try {
+      const runner = vi.fn<LarkCommandRunner>(async () => ({
+        code: 0,
+        stdout: '{"ok":true,"data":{}}',
+        stderr: "",
+        timedOut: false,
+      }));
+      const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+      const monitor = new BackgroundSessionMonitor(lark, { resourceRootDir: tmpRoot });
+      monitors.push(monitor);
+
+      const dirA = resolveSessionResourceDir("ses_done", tmpRoot);
+      const dirB = resolveSessionResourceDir("ses_active", tmpRoot);
+      fs.mkdirSync(path.join(dirA, "extracted"), { recursive: true });
+      fs.writeFileSync(path.join(dirA, "om_1_file_1_logs.zip"), "zip");
+      fs.writeFileSync(path.join(dirA, "extracted", "crash.log"), "err");
+      fs.mkdirSync(dirB, { recursive: true });
+      fs.writeFileSync(path.join(dirB, "keep.log"), "running");
+
+      monitor.trackSession({ sessionId: "ses_done", taskType: "triage", title: "[飞书分诊] Log" });
+      await monitor.handleEvent({
+        type: "session.execution.succeeded",
+        data: { sessionID: "ses_done" },
+      });
+
+      expect(fs.existsSync(dirA)).toBe(false);
+      expect(fs.existsSync(dirB)).toBe(true);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

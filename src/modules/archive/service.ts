@@ -277,6 +277,10 @@ export class ArchiveService {
     return this.storage.searchArchiveMessages(params);
   }
 
+  getArchiveMessagesByIds(messageIds: string[]): ArchivedChatMessage[] {
+    return this.storage.getArchiveMessagesByIds(messageIds);
+  }
+
   async discoverChats(query?: string): Promise<Array<{ chatId: string; name: string; description: string }>> {
     const raw = await this.lark.listChats({ query, pageSize: 50 });
     return raw

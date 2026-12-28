@@ -64,6 +64,7 @@ export interface ArchivedChatMessage {
   createTime: string;
   createTimeMs: number;
   threadId: string | null;
+  replyTo?: string | null;
   content: string;
   appLink: string;
   isNoise?: boolean;
@@ -201,6 +202,7 @@ CREATE TABLE IF NOT EXISTS chat_archive_messages (
   create_time TEXT NOT NULL,
   create_time_ms INTEGER NOT NULL DEFAULT 0,
   thread_id TEXT,
+  reply_to TEXT,
   content TEXT NOT NULL,
   app_link TEXT NOT NULL DEFAULT '',
   is_noise INTEGER NOT NULL DEFAULT 0,
@@ -209,6 +211,7 @@ CREATE TABLE IF NOT EXISTS chat_archive_messages (
 
 CREATE INDEX IF NOT EXISTS idx_archive_chat_time ON chat_archive_messages(chat_id, create_time_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_archive_project_time ON chat_archive_messages(project, create_time_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_archive_reply_to ON chat_archive_messages(reply_to);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS chat_archive_fts USING fts5(
   message_id UNINDEXED,
@@ -607,8 +610,8 @@ export class AssistantStorage {
         `INSERT OR IGNORE INTO chat_archive_messages (
            message_id, chat_id, chat_name, project,
            sender_id, sender_name, sender_type, msg_type,
-           create_time, create_time_ms, thread_id, content, app_link, is_noise, ingested_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           create_time, create_time_ms, thread_id, reply_to, content, app_link, is_noise, ingested_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       let inserted = 0;
       const now = utcNowIso();
@@ -625,6 +628,7 @@ export class AssistantStorage {
           m.createTime,
           m.createTimeMs,
           m.threadId,
+          m.replyTo ?? null,
           m.content,
           m.appLink,
           m.isNoise ? 1 : 0,
@@ -734,6 +738,7 @@ export class AssistantStorage {
       createTime: String(r.create_time),
       createTimeMs: Number(r.create_time_ms ?? 0),
       threadId: r.thread_id ? String(r.thread_id) : null,
+      replyTo: r.reply_to ? String(r.reply_to) : null,
       content: String(r.content ?? ""),
       appLink: String(r.app_link ?? ""),
       isNoise: Boolean(r.is_noise),
@@ -790,6 +795,37 @@ export class AssistantStorage {
       )
       .all<Record<string, unknown>>(...bind, limit);
     return rows.map(mapRow);
+  }
+
+  getArchiveMessagesByIds(messageIds: string[]): ArchivedChatMessage[] {
+    const unique = Array.from(new Set(messageIds.map((id) => id.trim()).filter(Boolean)));
+    if (unique.length === 0) return [];
+    const placeholders = unique.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM chat_archive_messages
+         WHERE message_id IN (${placeholders})
+         ORDER BY create_time_ms ASC`,
+      )
+      .all<Record<string, unknown>>(...unique);
+    return rows.map((r) => ({
+      messageId: String(r.message_id),
+      chatId: String(r.chat_id),
+      chatName: String(r.chat_name),
+      project: String(r.project ?? ""),
+      senderId: String(r.sender_id),
+      senderName: String(r.sender_name),
+      senderType: String(r.sender_type ?? "user"),
+      msgType: String(r.msg_type ?? "text"),
+      createTime: String(r.create_time),
+      createTimeMs: Number(r.create_time_ms ?? 0),
+      threadId: r.thread_id ? String(r.thread_id) : null,
+      replyTo: r.reply_to ? String(r.reply_to) : null,
+      content: String(r.content ?? ""),
+      appLink: String(r.app_link ?? ""),
+      isNoise: Boolean(r.is_noise),
+      ingestedAt: String(r.ingested_at ?? ""),
+    }));
   }
 
   getUsedDatabaseBytes(): number {

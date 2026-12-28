@@ -166,6 +166,19 @@ export function resolveLarkCliPath(explicitPath?: string): string {
   );
 }
 
+export function resolveSessionResourceDir(sessionId?: string, rootDir?: string): string {
+  const root = path.resolve(
+    rootDir?.trim() || path.join(os.tmpdir(), "opencode", "feishu-resources"),
+  );
+  const safeSession =
+    (sessionId ?? "")
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .replace(/^\.+/, "")
+      .slice(0, 80) || "shared";
+  return path.join(root, safeSession);
+}
+
 export class LarkCliClient {
   private readonly config: LarkConfig;
   private readonly runner: LarkCommandRunner;
@@ -443,6 +456,85 @@ export class LarkCliClient {
     const data = (payload.data ?? payload) as Record<string, unknown>;
     const list = data.messages ?? data.items ?? [];
     return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
+  }
+
+  /**
+   * Download an image or file attachment from a Feishu message into a per-session
+   * temporary directory (`<tmpdir>/opencode/feishu-resources/<sessionId>/`) using argv execution.
+   */
+  async downloadMessageResource(params: {
+    messageId: string;
+    fileKey: string;
+    type: "file" | "image";
+    filename?: string;
+    sessionId?: string;
+    outputDir?: string;
+    asIdentity?: "user" | "bot";
+  }): Promise<{
+    savedPath: string;
+    workspaceDir: string;
+    sizeBytes: number;
+    messageId: string;
+    fileKey: string;
+    type: "file" | "image";
+  }> {
+    const messageId = params.messageId.trim();
+    const fileKey = params.fileKey.trim();
+    if (!messageId || !fileKey) {
+      throw new LarkCliError("messageId and fileKey are required to download a message resource");
+    }
+
+    const baseDir = path.resolve(
+      params.outputDir?.trim() || resolveSessionResourceDir(params.sessionId),
+    );
+    fs.mkdirSync(baseDir, { recursive: true });
+
+    const safePrefix = `${messageId}_${fileKey}`.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+    const safeName = params.filename
+      ? path
+          .basename(params.filename.trim())
+          .replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g, "_")
+          .replace(/^\.+/, "")
+          .slice(0, 100)
+      : "";
+    const targetPath = path.join(baseDir, safeName ? `${safePrefix}_${safeName}` : safePrefix);
+
+    const payload = await this.runJson([
+      "im",
+      "+messages-resources-download",
+      "--as",
+      params.asIdentity ?? "user",
+      "--message-id",
+      messageId,
+      "--file-key",
+      fileKey,
+      "--type",
+      params.type,
+      "--output",
+      targetPath,
+      "--format",
+      "json",
+    ]);
+
+    const data = (payload.data ?? payload) as Record<string, unknown>;
+    const savedPath = String(data.saved_path ?? data.output ?? targetPath);
+    let sizeBytes = Number(data.size_bytes ?? 0);
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+      try {
+        sizeBytes = fs.statSync(savedPath).size;
+      } catch {
+        sizeBytes = 0;
+      }
+    }
+
+    return {
+      savedPath,
+      workspaceDir: baseDir,
+      sizeBytes,
+      messageId,
+      fileKey,
+      type: params.type,
+    };
   }
 
   async listChats(params?: { query?: string; pageSize?: number }): Promise<Record<string, unknown>[]> {

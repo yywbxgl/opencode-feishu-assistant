@@ -62,8 +62,11 @@ export function isBotSender(sender: unknown): boolean {
 }
 
 export function isNoiseMessage(content: string, msgType = "text"): boolean {
-  if (["sticker", "system", "video_chat", "image"].includes(msgType)) {
+  if (["sticker", "system", "video_chat"].includes(msgType)) {
     return true;
+  }
+  if (msgType === "image") {
+    return false;
   }
   const stripped = content.trim();
   if (!stripped) return true;
@@ -118,6 +121,12 @@ export function normalizeArchivedMessage(
   const createTime = String(raw.create_time ?? "");
   const createTimeMs = parseTimestampMs(raw.create_time);
 
+  const replyTo = raw.reply_to
+    ? String(raw.reply_to).trim() || null
+    : raw.parent_id
+      ? String(raw.parent_id).trim() || null
+      : null;
+
   return {
     messageId,
     chatId: chat.chatId,
@@ -130,6 +139,7 @@ export function normalizeArchivedMessage(
     createTime,
     createTimeMs,
     threadId: raw.thread_id ? String(raw.thread_id) : null,
+    replyTo,
     content,
     appLink: String(raw.message_app_link ?? ""),
     isNoise: noiseFilterEnabled ? isNoiseMessage(content, msgType) : false,

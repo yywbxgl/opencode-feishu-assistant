@@ -16,7 +16,18 @@ export interface IncomingFeishuMessage {
   senderType: string;
   content: string;
   threadId: string | null;
+  replyTo: string | null;
   messageAppLink: string;
+}
+
+const ATTACHMENT_CONTENT_RE = /<file\b[^>]*\bkey=|!\[[^\]]*\]\(img_|\[Image:\s*img_|\b(?:file|img)_v\d+_/i;
+
+export function hasAttachmentMarker(content: string, msgType = "text"): boolean {
+  const normalizedType = msgType.trim().toLowerCase();
+  if (normalizedType === "file" || normalizedType === "image" || normalizedType === "media") {
+    return true;
+  }
+  return ATTACHMENT_CONTENT_RE.test(content);
 }
 
 export function isAtAllOnly(
@@ -73,6 +84,11 @@ export function normalizeIncomingMessage(
     senderType: String(sender.sender_type ?? "unknown"),
     content: String(msg.content ?? ""),
     threadId: msg.thread_id ? String(msg.thread_id) : null,
+    replyTo: msg.reply_to
+      ? String(msg.reply_to).trim() || null
+      : msg.parent_id
+        ? String(msg.parent_id).trim() || null
+        : null,
     messageAppLink: String(msg.message_app_link ?? ""),
   };
 }

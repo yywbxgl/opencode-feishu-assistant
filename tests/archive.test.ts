@@ -25,6 +25,7 @@ describe("Archive module (filters & sync)", () => {
     expect(isNoiseMessage("好的，收到！")).toBe(true);
     expect(isNoiseMessage("@张三 👍")).toBe(true);
     expect(isNoiseMessage("[图片]")).toBe(true);
+    expect(isNoiseMessage("[Image: img_v3_001]", "image")).toBe(false);
     expect(isNoiseMessage("DoIP 诊断报 0x31 负响应，麻烦看下 Gerrit #4821")).toBe(false);
   });
 
@@ -96,11 +97,19 @@ describe("Archive module (filters & sync)", () => {
                 content: "收到，谢谢",
               },
               {
+                message_id: "om_log_file",
+                sender: { id: "ou_1", name: "Alice", sender_type: "user" },
+                msg_type: "file",
+                create_time: "2026-12-26T02:30:00Z",
+                content: '<file key="file_v3_abc" name="crash.log"/>',
+              },
+              {
                 message_id: "om_real",
                 sender: { id: "ou_2", name: "Bob", sender_type: "user" },
                 msg_type: "text",
+                reply_to: "om_log_file",
                 create_time: "2026-12-26T03:00:00Z",
-                content: "ALPHA 基线已切到 v3.1，联调通过",
+                content: "ALPHA 基线已切到 v3.1，联调日志见引用附件",
               },
             ],
           },
@@ -116,12 +125,18 @@ describe("Archive module (filters & sync)", () => {
     const res = await service.syncWatchedChats({ pruneExpired: false });
     expect(res.ok).toBe(true);
     expect(res.syncedChats).toBe(1); // oc_ignored skipped
-    expect(res.totalInserted).toBe(2); // bot skipped, ack + real archived
+    expect(res.totalInserted).toBe(3); // bot skipped, ack + file + real archived
 
-    // Default search excludes noise
-    const hits = service.searchProjectChat({ project: "ALPHA" });
+    // Default search excludes noise and preserves replyTo chain
+    const hits = service.searchProjectChat({ project: "ALPHA", query: "联调日志" });
     expect(hits).toHaveLength(1);
     expect(hits[0]?.messageId).toBe("om_real");
+    expect(hits[0]?.replyTo).toBe("om_log_file");
+
+    const refs = service.getArchiveMessagesByIds([hits[0]!.replyTo!]);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]?.msgType).toBe("file");
+    expect(refs[0]?.content).toContain("crash.log");
 
     // Cursor updated
     const cursors = storage.listChatSyncCursors();
