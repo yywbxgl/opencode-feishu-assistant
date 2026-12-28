@@ -73,6 +73,7 @@ export {
   createOpenCodeCognitiveRuntime,
   createOpenCodeSessionLauncher,
   parseModelRef,
+  resolveSessionDirectory,
 } from "./opencode/launcher.js";
 export { BackgroundSessionMonitor } from "./opencode/session-monitor.js";
 

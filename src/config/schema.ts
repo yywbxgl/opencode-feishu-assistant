@@ -200,7 +200,7 @@ export const MobilePushConfigSchema = z.object({
 export type MobilePushConfig = z.infer<typeof MobilePushConfigSchema>;
 
 export const RuntimeConfigSchema = z.object({
-  /** Optional directory where background L2 sessions are created; defaults to plugin location */
+  /** Optional directory where background L2 sessions are created; defaults to user home directory (~, OpenCode's default project) */
   sessionDirectory: z.string().optional(),
   /** Optional model override for heavy L2 sessions, written as "providerID/modelID" or "providerID/modelID#variant" */
   model: z.string().optional(),

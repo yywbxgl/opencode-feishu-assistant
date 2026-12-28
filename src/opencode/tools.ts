@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
 import type { AssistantRuntime } from "../core/coordinator.js";
+import { resolveSessionDirectory } from "./launcher.js";
 import {
   ContactSchema,
   DecisionSchema,
@@ -489,6 +490,7 @@ export async function registerFeishuTools(
             },
           },
           runtime: {
+            sessionDirectory: resolveSessionDirectory(config.runtime.sessionDirectory),
             cognitionMode: config.runtime.cognitionMode,
             statelessReady: Boolean(runtime.getCognitiveRuntime()?.hasStatelessGeneration()),
             smartInboxRouting: config.runtime.smartInboxRouting,

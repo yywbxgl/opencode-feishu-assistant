@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
 import type { AssistantConfig } from "../config/schema.js";
@@ -30,6 +32,38 @@ export function parseModelRef(
     };
   }
   return { providerID, id: rest };
+}
+
+/**
+ * Resolve the directory (and therefore OpenCode project) where background L2 sessions are created.
+ *
+ * Priority:
+ * 1. Explicit `configuredDirectory` (`params.directory` or `config.runtime.sessionDirectory`, supporting `~` expansion)
+ * 2. User home directory (`os.homedir()`), which maps to OpenCode's built-in default project (`~`) so
+ *    background sessions stay grouped consistently instead of drifting to whichever project most recently
+ *    initialized the plugin.
+ * 3. `fallbackDirectory` (e.g. `ctx.location.directory`) only if home directory is unavailable.
+ */
+export function resolveSessionDirectory(
+  configuredDirectory?: string,
+  opts?: { fallbackDirectory?: string; homeDirectory?: string },
+): string {
+  const homeDir = (opts?.homeDirectory ?? os.homedir()).trim();
+  const raw = configuredDirectory?.trim();
+  if (raw) {
+    if (raw === "~" && homeDir) {
+      return path.resolve(homeDir);
+    }
+    if ((raw.startsWith("~/") || raw.startsWith("~\\")) && homeDir) {
+      return path.resolve(path.join(homeDir, raw.slice(2)));
+    }
+    return path.resolve(raw);
+  }
+  if (homeDir) {
+    return path.resolve(homeDir);
+  }
+  const fallback = opts?.fallbackDirectory?.trim();
+  return fallback ? path.resolve(fallback) : process.cwd();
 }
 
 function extractLastAssistantText(messages: unknown): string | null {
@@ -193,7 +227,11 @@ export function createOpenCodeCognitiveRuntime(
 
     async createAndPrompt(params: SessionLaunchParams): Promise<{ sessionId: string }> {
       const model = parseModelRef(params.model);
-      const directory = params.directory?.trim() || ctx.location.directory;
+      const configuredDirectory =
+        params.directory?.trim() || getConfig?.()?.runtime.sessionDirectory?.trim();
+      const directory = resolveSessionDirectory(configuredDirectory, {
+        fallbackDirectory: ctx.location.directory,
+      });
       try {
         const created = await ctx.session.create({
           title: params.title,
