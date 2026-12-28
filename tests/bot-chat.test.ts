@@ -8,7 +8,7 @@ import type { CognitiveRuntime } from "../src/core/cognition.js";
 import type { LarkCliClient } from "../src/core/lark-client.js";
 import { AssistantStorage } from "../src/core/storage.js";
 import { ArchiveService } from "../src/modules/archive/service.js";
-import { BotChatService } from "../src/modules/bot-chat/service.js";
+import { BotChatService, formatManualJobReply } from "../src/modules/bot-chat/service.js";
 import { DailyDigestService } from "../src/modules/daily-digest/service.js";
 import { InboxService } from "../src/modules/inbox/service.js";
 import { StyleReviewService } from "../src/modules/style-review/service.js";
@@ -567,6 +567,24 @@ describe("Bidirectional Owner-Only BotChat (BotMessageRouter + BotChatService)",
 
     await new Promise((r) => setTimeout(r, 20));
     expect(botReplies.some((r) => r.text.includes("只在异常断连分支漏释放"))).toBe(true);
+
+    // Verify L1 prompt wraps untrusted archive data in explicit XML boundary tags
+    expect(observedPrompts[0]).toContain("<untrusted_feishu_data>");
+    expect(observedPrompts[0]).toContain("</untrusted_feishu_data>");
+
+    // Verify formatManualJobReply matches real InboxService summary formats without false negatives
+    expect(
+      formatManualJobReply("inbox-poll", "handled via L1 stateless (quickDrafted=1; 0 sessions)"),
+    ).toBeNull();
+    expect(
+      formatManualJobReply(
+        "inbox-poll",
+        "L1(quick=1, skip=0) + dispatched 2 direct message(s) -> ses_9",
+      ),
+    ).toBeNull();
+    expect(
+      formatManualJobReply("inbox-poll", "handled via L1 stateless (skippedByL1=2; 0 sessions)"),
+    ).toContain("暂无需要建草稿");
 
     storage.close();
   });

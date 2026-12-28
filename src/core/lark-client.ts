@@ -114,13 +114,23 @@ function parseJsonDefensively(stdoutText: string): Record<string, unknown> | nul
  * which `lark-cli im +messages-search` and `+chat-messages-list` validate strictly.
  */
 export function toLarkIso(input: string | number | Date): string {
+  let date: Date;
   if (typeof input === "string") {
     const trimmed = input.trim();
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(trimmed)) {
       return trimmed;
     }
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      date = new Date(n > 1e12 ? n : n * 1000);
+    } else {
+      date = new Date(trimmed);
+    }
+  } else if (typeof input === "number") {
+    date = new Date(input > 1e12 ? input : input * 1000);
+  } else {
+    date = input;
   }
-  const date = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(date.getTime())) {
     return String(input);
   }
@@ -1035,9 +1045,14 @@ export class LarkCliClient {
   // Event Consumer Process (`card.action.trigger`)
   // -------------------------------------------------------------------------
 
+  private buildProfileArgs(args: string[], profile?: string): string[] {
+    const resolved = profile ?? this.config.defaultProfile;
+    return resolved && resolved !== "default" ? ["--profile", resolved, ...args] : [...args];
+  }
+
   spawnCardEventConsumer(): ChildProcessWithoutNullStreams {
     const exe = this.resolveCli();
-    return spawn(exe, ["event", "consume", "card.action.trigger", "--as", "bot"], {
+    return spawn(exe, this.buildProfileArgs(["event", "consume", "card.action.trigger", "--as", "bot"]), {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -1045,7 +1060,7 @@ export class LarkCliClient {
 
   spawnBotMessageEventConsumer(): ChildProcessWithoutNullStreams {
     const exe = this.resolveCli();
-    return spawn(exe, ["event", "consume", "im.message.receive_v1", "--as", "bot"], {
+    return spawn(exe, this.buildProfileArgs(["event", "consume", "im.message.receive_v1", "--as", "bot"]), {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

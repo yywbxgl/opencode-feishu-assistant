@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDefaultConfig } from "../src/config/schema.js";
 import {
   createOpenCodeCognitiveRuntime,
+  extractLastAssistantText,
   resolveSessionDirectory,
 } from "../src/opencode/launcher.js";
 
@@ -137,5 +138,72 @@ describe("createOpenCodeCognitiveRuntime.createAndPrompt session location", () =
         location: { directory: path.resolve("/mock/explicit-dir") },
       }),
     );
+  });
+});
+
+describe("extractLastAssistantText & waitForSessionResult (OpenCode V2 SessionMessageInfo contract)", () => {
+  it("extracts text from real OpenCode V2 SessionMessageAssistant (type='assistant') and respects afterMessageId", async () => {
+    const messages = [
+      {
+        id: "msg_u1",
+        type: "user",
+        content: [{ type: "text", text: "查下 DoIP 原因" }],
+      },
+      {
+        id: "msg_a1",
+        type: "assistant",
+        finish: "stop",
+        content: [
+          { type: "reasoning", text: "thinking..." },
+          { type: "text", text: "第一轮结论：缓冲区未释放。" },
+        ],
+      },
+      {
+        id: "msg_u2",
+        type: "user",
+        content: [{ type: "text", text: "正常路径受影响吗？" }],
+      },
+      {
+        id: "msg_a2",
+        type: "assistant",
+        finish: "stop",
+        content: [{ type: "text", text: "第二轮结论：仅异常断连分支受影响。" }],
+      },
+    ];
+
+    expect(extractLastAssistantText(messages)).toBe("第二轮结论：仅异常断连分支受影响。");
+    expect(extractLastAssistantText(messages, "msg_a1")).toBe("第二轮结论：仅异常断连分支受影响。");
+    // When no new assistant reply exists after msg_a2, must NOT replay older turns
+    expect(extractLastAssistantText(messages, "msg_a2")).toBeNull();
+
+    // Wire real continueSession + waitForSessionResult against mocked V2 ctx.session
+    let round = 0;
+    const ctx = {
+      location: { directory: "/mock/repo" },
+      session: {
+        create: vi.fn(),
+        prompt: vi.fn(async () => ({})),
+        wait: vi.fn(async () => {}),
+        context: vi.fn(async () => {
+          round += 1;
+          // 1st call (before prompt in continueSession): returns turn 1 only
+          // 2nd call (after wait in waitForSessionResult): returns turn 1 + turn 2
+          return round === 1 ? messages.slice(0, 2) : messages;
+        }),
+      },
+    } as unknown as Plugin.Context;
+
+    const runtime = createOpenCodeCognitiveRuntime(ctx);
+    const cont = await runtime.continueSession!({
+      sessionId: "ses_v2_1",
+      text: "正常路径受影响吗？",
+    });
+    expect(cont.afterMessageId).toBe("msg_a1");
+
+    const relayed = await runtime.waitForSessionResult!("ses_v2_1", {
+      timeoutMs: 1000,
+      afterMessageId: cont.afterMessageId,
+    });
+    expect(relayed.text).toBe("第二轮结论：仅异常断连分支受影响。");
   });
 });

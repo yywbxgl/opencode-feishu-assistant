@@ -37,6 +37,13 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
       ok: true,
       n: 2,
     });
+    // Skips non-JSON prose brackets like "[摘要]" before the real JSON object
+    expect(
+      extractJsonFromText('好的，[摘要] 如下：\n{"decision":"skip","reason":"纯收到"}'),
+    ).toEqual({
+      decision: "skip",
+      reason: "纯收到",
+    });
 
     const calls: string[] = [];
     const generateText = vi.fn(async ({ prompt }: { prompt: string }) => {

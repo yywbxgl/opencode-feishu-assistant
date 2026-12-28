@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { buildPersonalRecapCard } from "../../core/card-templates.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { isNoiseMessage } from "../archive/filters.js";
@@ -388,10 +389,15 @@ export async function deliverPersonalRecapCard(
     return { ok: false, messageId: null };
   }
   const card = buildPersonalRecapCard(params);
+  const contentHash = crypto
+    .createHash("sha256")
+    .update(JSON.stringify(card))
+    .digest("hex")
+    .slice(0, 10);
   const sent = await lark.sendCardAsBot({
     userId: identity.openId,
     card,
-    idempotencyKey: `daily-recap-card-${params.dateLabel}`,
+    idempotencyKey: `daily-recap-${params.dateLabel}-${contentHash}`,
   });
   const messageId = sent.message_id ? String(sent.message_id) : null;
   return { ok: Boolean(messageId), messageId };

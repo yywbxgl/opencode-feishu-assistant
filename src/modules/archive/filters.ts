@@ -46,7 +46,7 @@ const LOW_SIGNAL_EXACT = new Set([
 ]);
 
 const ONLY_PLACEHOLDER_RE =
-  /^(?:\[(?:图片|表情|视频|语音|文件|sticker|image|emoji|video call|invalid text json|ok|赞|强|玫瑰|握手|抱拳|比心|鼓掌|微笑|害羞|偷笑|呲牙|捂脸|笑哭|加油|收到)(?::[^\]]*)?\]|!\[[^\]]*\]\([^)]*\)|<at\b[^>]*>.*?<\/at>|@\S+|\s|[.。!！?？,，~～+1👍👌🙏🎉❤️]+)+$/i;
+  /^(?:\[(?:图片|表情|视频|语音|文件|sticker|image|emoji|video call|invalid text json|ok|赞|强|玫瑰|握手|抱拳|比心|鼓掌|微笑|害羞|偷笑|呲牙|捂脸|笑哭|加油|收到)(?::[^\]]*)?\]|!\[[^\]]*\]\([^)]*\)|<at\b[^>]*>.*?<\/at>|@\S+|❤️|\s|[.。!！?？,，~～+1👍👌🙏🎉])+$/i;
 
 export function isBotSender(sender: unknown): boolean {
   if (!sender || typeof sender !== "object") return false;

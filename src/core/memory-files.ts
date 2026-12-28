@@ -89,7 +89,13 @@ function parseBulletOrTableMap(sectionLines: string[]): Record<string, string> {
   const result: Record<string, string> = {};
   for (const rawLine of sectionLines) {
     const line = rawLine.trim();
-    if (!line || line.startsWith("<!--") || line.includes("暂无")) continue;
+    if (
+      !line ||
+      line.startsWith("<!--") ||
+      /^[-*]\s*（暂无[^）]*）$/.test(line)
+    ) {
+      continue;
+    }
     if (line.startsWith("|")) {
       // Markdown table row
       const cells = line

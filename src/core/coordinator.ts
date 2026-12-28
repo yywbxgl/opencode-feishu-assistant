@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Plugin } from "@opencode/plugin";
 import type { AssistantConfig } from "../config/schema.js";
 import { ConfigStore } from "../config/store.js";
 import { ArchiveService } from "../modules/archive/service.js";
@@ -45,7 +46,9 @@ export interface AssistantRuntime {
   getCognitiveRuntime(): CognitiveRuntime | null;
   setCognitiveRuntime(runtime: CognitiveRuntime): void;
   setSessionLauncher(launcher: SessionLauncher): void;
+  attachLocationContext(ctx: Plugin.Context, cognition: CognitiveRuntime): () => void;
   configureJobsFromConfig(): void;
+  applyConfigChanges(): Promise<void>;
   startBackgroundIfLeader(): Promise<boolean>;
   stop(): void;
 }
@@ -88,7 +91,11 @@ class AssistantRuntimeImpl implements AssistantRuntime {
   private backgroundStarted = false;
   private renewTimer: ReturnType<typeof setInterval> | null = null;
   private standbyTimer: ReturnType<typeof setInterval> | null = null;
+  private routerRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private routerRetryAttempts = 0;
   private cognitiveRuntime: CognitiveRuntime | null = null;
+  private readonly activeLocations: Array<{ ctx: Plugin.Context; cognition: CognitiveRuntime }> = [];
+  private activeEventCtx: Plugin.Context | null = null;
 
   constructor(homeDir?: string) {
     this.ownerId = `inst_${process.pid}_${crypto.randomBytes(4).toString("hex")}`;
@@ -147,17 +154,7 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       jobRunner: {
         runJob: async (jobId, arg) => {
           this.configureJobsFromConfig();
-          if (jobId === "daily-digest" && arg && this.cognitiveRuntime) {
-            try {
-              const res = await this.dailyDigest.runDailyDigestCycle(this.cognitiveRuntime, {
-                dateLabel: arg,
-              });
-              return res.summary;
-            } catch (err) {
-              return `error: ${err instanceof Error ? err.message : String(err)}`;
-            }
-          }
-          const run = await this.scheduler.runNow(jobId, { manual: true });
+          const run = await this.scheduler.runNow(jobId, { manual: true, arg });
           if (run.status === "error") {
             return `error: ${run.error || "unknown error"}`;
           }
@@ -200,6 +197,56 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       "hasStatelessGeneration" in launcher
         ? (launcher as CognitiveRuntime)
         : wrapLegacyLauncher(launcher);
+  }
+
+  attachLocationContext(ctx: Plugin.Context, cognition: CognitiveRuntime): () => void {
+    const entry = { ctx, cognition };
+    this.activeLocations.push(entry);
+    this.activateLocation(entry);
+
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      const idx = this.activeLocations.indexOf(entry);
+      if (idx >= 0) {
+        this.activeLocations.splice(idx, 1);
+      }
+
+      const fallback = this.activeLocations[this.activeLocations.length - 1];
+      if (!fallback) {
+        this.cognitiveRuntime = null;
+        this.sessionMonitor.setPushAdapter(null);
+        this.sessionMonitor.detachOpenCodeEvents();
+        this.activeEventCtx = null;
+        return;
+      }
+
+      if (this.cognitiveRuntime === cognition) {
+        this.cognitiveRuntime = fallback.cognition;
+        this.sessionMonitor.setPushAdapter({
+          send: (params) => fallback.cognition.sendPhonePush(params),
+          clear: (ids) => fallback.cognition.clearPhonePush(ids),
+        });
+      }
+      if (this.activeEventCtx === ctx) {
+        this.sessionMonitor.detachOpenCodeEvents();
+        this.activeEventCtx = fallback.ctx;
+        this.sessionMonitor.attachOpenCodeEvents(fallback.ctx);
+      }
+    };
+  }
+
+  private activateLocation(entry: { ctx: Plugin.Context; cognition: CognitiveRuntime }): void {
+    this.cognitiveRuntime = entry.cognition;
+    this.sessionMonitor.setPushAdapter({
+      send: (params) => entry.cognition.sendPhonePush(params),
+      clear: (ids) => entry.cognition.clearPhonePush(ids),
+    });
+    if (!this.activeEventCtx) {
+      this.activeEventCtx = entry.ctx;
+      this.sessionMonitor.attachOpenCodeEvents(entry.ctx);
+    }
   }
 
   configureJobsFromConfig(): void {
@@ -274,11 +321,14 @@ class AssistantRuntimeImpl implements AssistantRuntime {
         timezone: config.timezone,
       },
       enabled: config.modules.dailyDigest.enabled,
-      handler: async () => {
+      handler: async (ctx) => {
         if (!this.cognitiveRuntime) {
           return { skipped: true, summary: "cognitive runtime not attached yet" };
         }
-        const res = await this.dailyDigest.runDailyDigestCycle(this.cognitiveRuntime);
+        const res = await this.dailyDigest.runDailyDigestCycle(
+          this.cognitiveRuntime,
+          ctx.arg ? { dateLabel: ctx.arg } : undefined,
+        );
         return { summary: res.summary };
       },
       onConsecutiveErrors: async (count, lastError) => {
@@ -358,27 +408,88 @@ class AssistantRuntimeImpl implements AssistantRuntime {
     this.renewTimer.unref?.();
 
     this.scheduler.start();
+    await this.ensureEventRoutersRunning();
 
-    try {
-      await this.cardRouter.start();
-    } catch (err) {
-      this.logger.warn("CardActionRouter deferred (lark-cli not ready yet)", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return true;
+  }
+
+  async applyConfigChanges(): Promise<void> {
+    this.configureJobsFromConfig();
+    if (!this.backgroundStarted) return;
 
     const config = this.configStore.load();
     if (config.modules.botChat.enabled) {
+      await this.ensureEventRoutersRunning();
+    } else if (this.botRouter.getStatus().running) {
+      this.botRouter.stop();
+    }
+  }
+
+  private async ensureEventRoutersRunning(): Promise<void> {
+    if (!this.backgroundStarted) return;
+    let needsRetry = false;
+    const errors: string[] = [];
+
+    if (!this.cardRouter.isRunning()) {
       try {
-        await this.botRouter.start();
+        await this.cardRouter.start();
       } catch (err) {
-        this.logger.warn("BotMessageRouter deferred (lark-cli not ready yet)", {
-          error: err instanceof Error ? err.message : String(err),
+        needsRetry = true;
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`cardRouter: ${msg}`);
+        this.logger.warn("CardActionRouter deferred (lark-cli not ready yet); will retry", {
+          error: msg,
         });
       }
     }
 
-    return true;
+    const config = this.configStore.load();
+    const botStatus = this.botRouter.getStatus();
+    if (config.modules.botChat.enabled && !botStatus.running && !botStatus.unavailableReason) {
+      try {
+        await this.botRouter.start();
+      } catch (err) {
+        needsRetry = true;
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`botRouter: ${msg}`);
+        this.logger.warn("BotMessageRouter deferred (lark-cli not ready yet); will retry", {
+          error: msg,
+        });
+      }
+    }
+
+    if (!needsRetry) {
+      this.routerRetryAttempts = 0;
+      this.clearRouterRetryTimer();
+      return;
+    }
+
+    this.routerRetryAttempts += 1;
+    if (this.routerRetryAttempts === 3) {
+      void this.lark.notifyOwnerError({
+        scope: "飞书长连接事件监听启动失败",
+        message: errors.join("；"),
+        detail: "后台将继续自动重试连接，请检查网络或 lark-cli 登录状态。",
+        dedupeKey: "event-routers-start-err",
+        cooldownMs: 30 * 60 * 1000,
+      });
+    }
+
+    if (!this.routerRetryTimer && this.backgroundStarted) {
+      const delayMs = Math.min(60_000, 15_000 * this.routerRetryAttempts);
+      this.routerRetryTimer = setTimeout(() => {
+        this.routerRetryTimer = null;
+        void this.ensureEventRoutersRunning();
+      }, delayMs);
+      this.routerRetryTimer.unref?.();
+    }
+  }
+
+  private clearRouterRetryTimer(): void {
+    if (this.routerRetryTimer) {
+      clearTimeout(this.routerRetryTimer);
+      this.routerRetryTimer = null;
+    }
   }
 
   private ensureStandbyElectionTimer(): void {
@@ -405,6 +516,8 @@ class AssistantRuntimeImpl implements AssistantRuntime {
   }
 
   private stopBackgroundOnly(): void {
+    this.clearRouterRetryTimer();
+    this.routerRetryAttempts = 0;
     if (this.renewTimer) {
       clearInterval(this.renewTimer);
       this.renewTimer = null;

@@ -6,7 +6,7 @@ import { ConfigStore } from "../src/config/store.js";
 import { CardActionRouter } from "../src/core/card-router.js";
 import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
 import { AssistantStorage } from "../src/core/storage.js";
-import { isAtAllOnly } from "../src/modules/inbox/filters.js";
+import { hasSelfReplyAfter, isAtAllOnly } from "../src/modules/inbox/filters.js";
 import { InboxService, type SessionLauncher } from "../src/modules/inbox/service.js";
 
 describe("Inbox module (poll, @all zero-token push, triage dispatch & card approval)", () => {
@@ -527,7 +527,7 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(createAndPrompt).toHaveBeenCalledTimes(1);
     expect(res.sessionId).toBe("ses_l2_attach");
     expect(capturedPrompt).toContain('"reply_to": "om_old_file"');
-    expect(capturedPrompt).toContain("feishu_download_message_resource");
+    expect(capturedPrompt).toContain("feishu.download_message_resource");
   });
 
   it("debounces very fresh P2P bursts and batches consecutive messages from the same chat into one Card 2.0", async () => {
@@ -789,5 +789,147 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     // Must NEVER invoke replyAsUser when manual reply already exists!
     expect(calls.some((a) => a.includes("+messages-reply"))).toBe(false);
     expect(JSON.stringify(clickRes.updatedCard)).toContain("已手动回复");
+  });
+
+  it("blocks external-chat send server-side, retries on L2 launch failure without losing messages, and avoids false group self-reply suppression", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-safety-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const calls: string[][] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      calls.push(args);
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search") && args.includes("p2p")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_retry_1",
+                  chat_id: "oc_bob",
+                  chat_type: "p2p",
+                  sender: { id: "ou_bob", name: "Bob", sender_type: "user" },
+                  create_time: "2026-12-28T08:00:00Z",
+                  content: "帮查下这个崩溃日志",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, data: { messages: [], message_id: "om_ext_card" } }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+    const router = new CardActionRouter(storage, lark, { selfOpenId: "ou_me" });
+    inbox.registerCardHandlers(router);
+
+    // 1. Server-side external chat send guard: even if callback fires, replyAsUser must NEVER run
+    const { draft: extDraft } = await inbox.createAndPushDraft({
+      messageId: "om_ext_msg",
+      chatId: "oc_ext_chat",
+      chatType: "p2p",
+      chatName: "Vendor",
+      senderId: "ou_vendor",
+      senderName: "Vendor",
+      originalContent: "合同发你了",
+      analysis: "外部供应商消息",
+      replyText: "收到",
+      isExternal: true,
+      notifySelfViaBot: true,
+    });
+    const extClick = await router.handleRawEvent({
+      event_id: "evt_ext_send",
+      operator_id: "ou_me",
+      token: "tok_ext",
+      action_name: `send__${extDraft.draftId}`,
+      action_value: JSON.stringify({ action: "draft:send", draft_id: extDraft.draftId }),
+      form_value: JSON.stringify({ reply_text: "收到" }),
+    });
+    expect(extClick.ok).toBe(false);
+    expect(calls.some((a) => a.includes("+messages-reply"))).toBe(false);
+    expect(storage.getDraft(extDraft.draftId)?.status).toBe("pending");
+
+    // 2. Two-phase cursor: if L2 createAndPrompt fails, message stays unprocessed for next poll retry
+    const failingLauncher: SessionLauncher = {
+      createAndPrompt: vi.fn(async () => {
+        throw new Error("OpenCode server temporarily busy");
+      }),
+    };
+    await expect(inbox.runPollCycle(failingLauncher, { manual: true })).rejects.toThrow(
+      /temporarily busy/,
+    );
+    expect(storage.isMessageProcessed("om_retry_1")).toBe(false);
+
+    const succeedingLauncher: SessionLauncher = {
+      createAndPrompt: vi.fn(async () => ({ sessionId: "ses_recovered_1" })),
+    };
+    const recovered = await inbox.runPollCycle(succeedingLauncher, { manual: true });
+    expect(recovered.sessionId).toBe("ses_recovered_1");
+    expect(storage.isMessageProcessed("om_retry_1")).toBe(true);
+
+    // 3. Group chat hasSelfReplyAfter: replying to Bob on unrelated topic does NOT suppress Alice's @me
+    const t0 = Date.parse("2026-12-28T10:00:00Z");
+    const groupMsgs: Record<string, unknown>[] = [
+      {
+        message_id: "om_unrelated_self",
+        sender: { id: "ou_me", name: "Owner" },
+        create_time: "2026-12-28T10:02:00Z",
+        content: "@Bob 好的，晚点合入",
+        mentions: [{ id: "ou_bob" }],
+      },
+    ];
+    expect(
+      hasSelfReplyAfter(groupMsgs, "ou_me", "om_alice_at", t0, {
+        chatType: "group",
+        targetThreadId: null,
+        targetSenderId: "ou_alice",
+        targetSenderName: "Alice",
+      }),
+    ).toBe(false);
+
+    // Quoting Alice's message directly DOES count as a reply
+    groupMsgs.push({
+      message_id: "om_reply_alice",
+      sender: { id: "ou_me", name: "Owner" },
+      reply_to: "om_alice_at",
+      create_time: "2026-12-28T10:03:00Z",
+      content: "我来看下",
+    });
+    expect(
+      hasSelfReplyAfter(groupMsgs, "ou_me", "om_alice_at", t0, {
+        chatType: "group",
+        targetThreadId: null,
+        targetSenderId: "ou_alice",
+        targetSenderName: "Alice",
+      }),
+    ).toBe(true);
   });
 });

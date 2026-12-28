@@ -145,6 +145,7 @@ export class BotMessageRouter {
   }
 
   async start(): Promise<void> {
+    if (this.child && !this.stopped) return;
     this.stopped = false;
     this.unavailableReason = null;
     if (!this.selfOpenId) {
@@ -214,7 +215,7 @@ export class BotMessageRouter {
         return;
       }
       if (
-        /missing.*scope|p2p_msg|not enabled|permission denied|99991672/i.test(trimmed)
+        /missing.*scope|permission denied|99991672|event.*not enabled|not subscribed/i.test(trimmed)
       ) {
         sawPermissionError = true;
         this.unavailableReason = trimmed.slice(0, 200);
@@ -225,6 +226,16 @@ export class BotMessageRouter {
       } else {
         this.logger.debug("lark-cli bot event stderr", { line: trimmed });
       }
+    });
+
+    proc.on("error", (err) => {
+      this.logger.error("Bot DM event consumer spawn error", { error: err.message });
+      void this.lark.notifyOwnerError({
+        scope: "飞书机器人私聊监听启动异常",
+        message: err.message,
+        dedupeKey: "bot-router-spawn-err",
+        cooldownMs: 15 * 60 * 1000,
+      });
     });
 
     proc.on("close", (code, signal) => {

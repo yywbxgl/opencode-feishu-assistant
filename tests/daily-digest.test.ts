@@ -351,5 +351,16 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(dailyMd).toContain("完成 DoIP 审查并合入修复");
     expect(dailyMd).not.toContain("参加排期会");
     expect(dailyMd).toContain("梳理模块接口");
+
+    // Verify same-day updated recap uses a distinct idempotency key so Feishu doesn't drop the refreshed card
+    const sendCalls = runner.mock.calls.filter((c) => c[1].includes("+messages-send"));
+    const keyFor = (args: string[]) => {
+      const idx = args.indexOf("--idempotency-key");
+      return idx >= 0 ? args[idx + 1] : "";
+    };
+    const keyDay25First = keyFor(sendCalls[1]![1]);
+    const keyDay25Updated = keyFor(sendCalls[2]![1]);
+    expect(keyDay25First).not.toBe("");
+    expect(keyDay25Updated).not.toBe(keyDay25First);
   });
 });

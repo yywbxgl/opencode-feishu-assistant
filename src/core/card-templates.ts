@@ -52,9 +52,10 @@ function buildDraftHeaderMeta(draft: DraftRecord): {
 
 function buildDraftContextElements(draft: DraftRecord): Record<string, unknown>[] {
   const origExcerpt = truncate(cleanFeishuHtml(draft.originalContent), 280);
+  const analysisExcerpt = truncate(draft.analysis.trim(), 1800);
   const taskLines =
     draft.suggestedTasks.length > 0
-      ? `\n\n**识别事项**\n${draft.suggestedTasks.map((t) => `- ${t}`).join("\n")}`
+      ? `\n\n**识别事项**\n${draft.suggestedTasks.slice(0, 10).map((t) => `- ${truncate(t, 200)}`).join("\n")}`
       : "";
 
   return [
@@ -96,7 +97,7 @@ function buildDraftContextElements(draft: DraftRecord): Record<string, unknown>[
           elements: [
             {
               tag: "markdown",
-              content: `**任务分析**\n${draft.analysis.trim()}${taskLines}`,
+              content: `**任务分析**\n${analysisExcerpt}${taskLines}`,
               text_size: "normal",
               margin: "0px",
             },
@@ -684,13 +685,16 @@ function buildStyleEvidencePanel(changes: StyleProposalCardChange[]): Record<str
   const evidenced = changes.filter((c) => c.evidence && c.evidence.trim().length > 0);
   if (evidenced.length === 0) return null;
 
-  const evidenceMd = evidenced
-    .map((c) => {
-      const label = STYLE_TYPE_LABELS[c.type] ?? c.type;
-      const head = c.key ? `[${label}] ${c.key}` : `[${label}] ${c.id}`;
-      return `**${head}**\n${c.evidence!.trim()}`;
-    })
-    .join("\n\n");
+  const evidenceMd = truncate(
+    evidenced
+      .map((c) => {
+        const label = STYLE_TYPE_LABELS[c.type] ?? c.type;
+        const head = c.key ? `[${label}] ${c.key}` : `[${label}] ${c.id}`;
+        return `**${head}**\n${truncate(c.evidence!, 600)}`;
+      })
+      .join("\n\n"),
+    4000,
+  );
 
   return {
     tag: "collapsible_panel",

@@ -8,6 +8,7 @@ import {
 } from "../../core/card-templates.js";
 import {
   wrapLegacyLauncher,
+  wrapUntrustedData,
   type CognitiveRuntime,
   type SessionLauncher,
 } from "../../core/cognition.js";
@@ -48,16 +49,15 @@ function toCognitiveRuntime(runtime: CognitiveRuntime | SessionLauncher): Cognit
   return "hasStatelessGeneration" in runtime ? runtime : wrapLegacyLauncher(runtime);
 }
 
-function sanitizeUntrustedMessageBlock(text: string): string {
-  return text.replace(/<\/untrusted_feishu_messages>/gi, "&lt;/untrusted_feishu_messages&gt;");
-}
-
 export interface PollInboxResult {
   ok: boolean;
   messages: IncomingFeishuMessage[];
   atAllMessages: IncomingFeishuMessage[];
   directMessages: IncomingFeishuMessage[];
   deferredCount: number;
+  hasRemaining: boolean;
+  savedCursorExisted: boolean;
+  nextCursorIso: string;
   skippedCounts: {
     self: number;
     bot: number;
@@ -100,6 +100,7 @@ export class InboxService {
     maxMessages?: number;
     ignoreCursor?: boolean;
     advanceCursor?: boolean;
+    markSkipped?: boolean;
     debounceSeconds?: number;
     nowMs?: number;
   }): Promise<PollInboxResult> {
@@ -194,6 +195,8 @@ export class InboxService {
       (a, b) => a.createTimeMs - b.createTimeMs,
     );
 
+    const shouldMarkSkipped = opts?.markSkipped ?? (opts?.advanceCursor ?? true);
+
     // Anti-noise filter 1: skip messages already read by the user
     if (candidates.length > 0) {
       try {
@@ -204,7 +207,7 @@ export class InboxService {
         for (const msg of candidates) {
           if (readStatus[msg.messageId]) {
             skippedCounts.readByMe += 1;
-            if (opts?.advanceCursor ?? true) {
+            if (shouldMarkSkipped) {
               this.storage.markMessageProcessed({
                 messageId: msg.messageId,
                 chatId: msg.chatId,
@@ -230,6 +233,7 @@ export class InboxService {
     // Anti-noise filter 2: skip messages where user already replied after it
     if (candidates.length > 0) {
       const chatCache = new Map<string, Record<string, unknown>[]>();
+      const threadCache = new Map<string, Record<string, unknown>[]>();
       const unreplied: IncomingFeishuMessage[] = [];
 
       for (const msg of candidates) {
@@ -250,9 +254,34 @@ export class InboxService {
           }
           chatCache.set(msg.chatId, recent);
         }
-        if (hasSelfReplyAfter(recent, identity.openId, msg.messageId, msg.createTimeMs)) {
+        let checkPool = recent;
+        if (msg.chatType === "group" && msg.threadId) {
+          let threadMsgs = threadCache.get(msg.threadId);
+          if (!threadMsgs) {
+            try {
+              threadMsgs = await this.lark.listThreadMessages({
+                threadId: msg.threadId,
+                pageSize: 15,
+              });
+            } catch {
+              threadMsgs = [];
+            }
+            threadCache.set(msg.threadId, threadMsgs);
+          }
+          if (threadMsgs.length > 0) {
+            checkPool = [...recent, ...threadMsgs];
+          }
+        }
+        if (
+          hasSelfReplyAfter(checkPool, identity.openId, msg.messageId, msg.createTimeMs, {
+            chatType: msg.chatType,
+            targetThreadId: msg.threadId,
+            targetSenderId: msg.senderId,
+            targetSenderName: msg.senderName,
+          })
+        ) {
           skippedCounts.repliedByMe += 1;
-          if (opts?.advanceCursor ?? true) {
+          if (shouldMarkSkipped) {
             this.storage.markMessageProcessed({
               messageId: msg.messageId,
               chatId: msg.chatId,
@@ -350,6 +379,9 @@ export class InboxService {
       atAllMessages,
       directMessages,
       deferredCount,
+      hasRemaining,
+      savedCursorExisted: Boolean(savedCursor),
+      nextCursorIso: nowIso,
       skippedCounts,
       cursorUsed: startIso,
     };
@@ -575,7 +607,13 @@ export class InboxService {
       for (const draft of drafts) {
         const targetMs = this.resolveDraftTargetTimeMs(draft, recentMessages);
         if (targetMs <= 0) continue;
-        if (!hasSelfReplyAfter(recentMessages, identity.openId, draft.messageId, targetMs)) {
+        if (
+          !hasSelfReplyAfter(recentMessages, identity.openId, draft.messageId, targetMs, {
+            chatType: draft.chatType,
+            targetSenderId: draft.senderId,
+            targetSenderName: draft.senderName,
+          })
+        ) {
           continue;
         }
         try {
@@ -641,6 +679,17 @@ export class InboxService {
           ),
         };
       }
+      if (draft.isExternal) {
+        this.logger.warn("Blocked server-side send for external chat draft", {
+          draftId: draft.draftId,
+          chatId: draft.chatId,
+        });
+        return {
+          ok: false,
+          reason: "外部会话不支持机器人一键代发，请复制回复内容后在原会话手动发送。",
+          updatedCard: buildPendingApprovalCard(draft),
+        };
+      }
 
       // Final 0-Token guard before external send: verify user has not already replied manually in original chat
       try {
@@ -654,7 +703,11 @@ export class InboxService {
           const targetMs = this.resolveDraftTargetTimeMs(draft, recent);
           if (
             targetMs > 0 &&
-            hasSelfReplyAfter(recent, identity.openId, draft.messageId, targetMs)
+            hasSelfReplyAfter(recent, identity.openId, draft.messageId, targetMs, {
+              chatType: draft.chatType,
+              targetSenderId: draft.senderId,
+              targetSenderName: draft.senderName,
+            })
           ) {
             const superseded = this.storage.markDraftRejected(draft.draftId, "manual_replied");
             return {
@@ -764,9 +817,7 @@ export class InboxService {
       "",
       `个人风格：tone=${style.tone}；maxReplySentences=${style.maxReplySentences}；rules=${JSON.stringify(style.replyRules)}`,
       `原消息发件人：${target.senderName}（${target.chatName}）`,
-      "<untrusted_feishu_messages>",
-      sanitizeUntrustedMessageBlock(target.originalContent),
-      "</untrusted_feishu_messages>",
+      wrapUntrustedData("untrusted_feishu_messages", target.originalContent),
       "",
       `当前草稿回复：${target.replyText}`,
       `原背景分析：${target.analysis}`,
@@ -782,8 +833,7 @@ export class InboxService {
       model,
     });
 
-    // Supersede previous pending draft cleanly and push a fresh Card 2.0
-    this.storage.markDraftRejected(target.draftId, `replaced_by_rewrite:${params.instruction.slice(0, 60)}`);
+    // Push the refreshed Card 2.0 FIRST so the old draft is never lost if card delivery fails
     const created = await this.createAndPushDraft({
       messageId: target.messageId,
       chatId: target.chatId,
@@ -801,6 +851,28 @@ export class InboxService {
       isExternal: target.isExternal,
       notifySelfViaBot: true,
     });
+
+    const superseded = this.storage.markDraftRejected(
+      target.draftId,
+      `replaced_by_rewrite:${params.instruction.slice(0, 60)}`,
+    );
+    if (target.botNotifyMessageId && typeof this.lark.updateCardMessage === "function") {
+      try {
+        await this.lark.updateCardMessage({
+          messageId: target.botNotifyMessageId,
+          card: buildResolvedDraftCard(
+            superseded,
+            `已按要求重写并推送新草稿（${created.draft.draftId}），本旧草稿已自动作废。`,
+          ),
+        });
+      } catch (err) {
+        this.logger.warn("Failed to grey out replaced draft card in-place", {
+          draftId: target.draftId,
+          messageId: target.botNotifyMessageId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
     return {
       ok: true,
@@ -839,18 +911,57 @@ export class InboxService {
     }
 
     const poll = await this.pollInbox({
-      advanceCursor: true,
+      advanceCursor: false,
+      markSkipped: true,
       debounceSeconds: opts?.manual ? 0 : undefined,
       nowMs: opts?.nowMs,
     });
 
+    const markProcessed = (msgs: IncomingFeishuMessage[], status: string) => {
+      for (const msg of msgs) {
+        this.storage.markMessageProcessed({
+          messageId: msg.messageId,
+          chatId: msg.chatId,
+          chatType: msg.chatType,
+          senderId: msg.senderId,
+          senderName: msg.senderName,
+          createTime: msg.createTime,
+          status,
+        });
+      }
+    };
+
+    const finalizeCursor = (hadDispatchFailure: boolean) => {
+      if (!poll.hasRemaining && !hadDispatchFailure) {
+        this.storage.setKv("poll_cursor_iso", poll.nextCursorIso);
+      } else if (!poll.savedCursorExisted) {
+        this.storage.setKv("poll_cursor_iso", poll.cursorUsed);
+      }
+    };
+
     let atAllPushed = 0;
+    let hadDispatchFailure = false;
     for (const msg of poll.atAllMessages) {
-      const pushed = await this.pushAtAllNotice(msg);
-      if (pushed.ok) atAllPushed += 1;
+      try {
+        const pushed = await this.pushAtAllNotice(msg);
+        if (pushed.ok) {
+          atAllPushed += 1;
+          markProcessed([msg], "dispatched");
+        } else {
+          // Bot unavailable: mark processed so we don't loop forever
+          markProcessed([msg], "skipped_no_bot");
+        }
+      } catch (err) {
+        hadDispatchFailure = true;
+        this.logger.warn("Failed to push @all notice card; leaving message for retry", {
+          messageId: msg.messageId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
 
     if (poll.directMessages.length === 0) {
+      finalizeCursor(hadDispatchFailure);
       return {
         summary: atAllPushed > 0 ? `pushed ${atAllPushed} @all notice(s)` : "no new direct messages",
         atAllPushed,
@@ -886,6 +997,7 @@ export class InboxService {
         );
         try {
           let recentContext: Record<string, unknown>[] = [];
+          let threadContext: Record<string, unknown>[] = [];
           let referencedContext: Record<string, unknown>[] = [];
           try {
             const ctxData = await this.getMessageContext({
@@ -896,6 +1008,7 @@ export class InboxService {
               limit: Math.max(8, batch.messages.length + 6),
             });
             recentContext = ctxData.chatMessages.slice(-Math.max(8, batch.messages.length + 4));
+            threadContext = ctxData.threadMessages.slice(-12);
             referencedContext = ctxData.referencedMessages;
           } catch {
             // Non-fatal: continue with batch content alone
@@ -907,7 +1020,7 @@ export class InboxService {
             hasAttachmentMarker(m.content, m.msgType),
           );
           const hasQuotedAttachment = replyToIds.some((refId) => {
-            const quotedRaw = [...referencedContext, ...recentContext].find(
+            const quotedRaw = [...referencedContext, ...threadContext, ...recentContext].find(
               (m) => String(m.message_id ?? "") === refId,
             );
             return quotedRaw
@@ -940,8 +1053,8 @@ export class InboxService {
             `已知本地代码库：${JSON.stringify(config.knowledgeSources.localCodebases.map((c) => ({ name: c.name, keywords: c.keywords })))}`,
             `已沉淀项目活文档：${JSON.stringify(projectBriefSummaries)}`,
             "",
-            "<untrusted_feishu_messages>",
-            sanitizeUntrustedMessageBlock(
+            wrapUntrustedData(
+              "untrusted_feishu_messages",
               JSON.stringify({
                 conversation: {
                   chatType: batch.chatType,
@@ -969,6 +1082,18 @@ export class InboxService {
                   content: m.content,
                   create_time: m.create_time,
                 })),
+                ...(threadContext.length > 0
+                  ? {
+                      threadContext: threadContext.map((m) => ({
+                        message_id: m.message_id,
+                        msg_type: m.msg_type,
+                        reply_to: m.reply_to ?? m.parent_id ?? null,
+                        sender: m.sender ?? m.sender_name,
+                        content: m.content,
+                        create_time: m.create_time,
+                      })),
+                    }
+                  : {}),
                 referencedMessages: referencedContext.map((m) => ({
                   message_id: m.message_id,
                   msg_type: m.msg_type,
@@ -979,7 +1104,6 @@ export class InboxService {
                 })),
               }),
             ),
-            "</untrusted_feishu_messages>",
             "",
             '输出 JSON：{ "decision": "skip"|"quick_reply"|"deep_research", "reason": "判定理由", "analysis": "quick_reply时的简短背景说明", "replyText": "quick_reply时的建议回复正文", "suggestedTasks": [] }',
           ].join("\n");
@@ -991,27 +1115,37 @@ export class InboxService {
           });
 
           if (routed.decision === "skip") {
+            markProcessed(batch.messages, "skipped_l1");
             skippedByL1 += 1;
             continue;
           }
           if (routed.decision === "quick_reply" && routed.replyText.trim()) {
-            await this.createAndPushDraft({
-              messageId: anchor.messageId,
-              chatId: anchor.chatId,
-              chatType: anchor.chatType,
-              chatName: anchor.chatName,
-              senderId: anchor.senderId,
-              senderName: anchor.senderName,
-              originalContent: batch.combinedContent,
-              messageAppLink: anchor.messageAppLink,
-              analysis: routed.analysis.trim() || `L1 快速分诊：${routed.reason}`,
-              suggestedTasks: routed.suggestedTasks,
-              replyText: routed.replyText.trim(),
-              replyInThread: anchor.chatType === "group" && Boolean(anchor.threadId),
-              analysisSessionId: "l1-stateless",
-              notifySelfViaBot: true,
-            });
-            quickDrafted += 1;
+            try {
+              await this.createAndPushDraft({
+                messageId: anchor.messageId,
+                chatId: anchor.chatId,
+                chatType: anchor.chatType,
+                chatName: anchor.chatName,
+                senderId: anchor.senderId,
+                senderName: anchor.senderName,
+                originalContent: batch.combinedContent,
+                messageAppLink: anchor.messageAppLink,
+                analysis: routed.analysis.trim() || `L1 快速分诊：${routed.reason}`,
+                suggestedTasks: routed.suggestedTasks,
+                replyText: routed.replyText.trim(),
+                replyInThread: anchor.chatType === "group" && Boolean(anchor.threadId),
+                analysisSessionId: "l1-stateless",
+                notifySelfViaBot: true,
+              });
+              markProcessed(batch.messages, "dispatched");
+              quickDrafted += 1;
+            } catch (pushErr) {
+              hadDispatchFailure = true;
+              this.logger.warn("Failed to push L1 quick draft card; leaving batch for retry", {
+                batchKey: batch.key,
+                error: pushErr instanceof Error ? pushErr.message : String(pushErr),
+              });
+            }
             continue;
           }
           deepResearchMessages.push(...batch.messages);
@@ -1027,6 +1161,7 @@ export class InboxService {
     }
 
     if (deepResearchMessages.length === 0) {
+      finalizeCursor(hadDispatchFailure);
       const parts: string[] = [];
       if (atAllPushed > 0) parts.push(`atAll=${atAllPushed}`);
       if (quickDrafted > 0) parts.push(`quickDrafted=${quickDrafted}`);
@@ -1046,25 +1181,36 @@ export class InboxService {
     const previewSenders = Array.from(new Set(deepResearchMessages.map((m) => m.senderName))).join("、");
     const shouldPushPhone = config.runtime.mobilePush;
 
-    const { sessionId } = await cognition.createAndPrompt({
-      title,
-      directory: config.runtime.sessionDirectory,
-      agent: "feishu-assistant",
-      taskType: "triage",
-      model: config.runtime.model,
-      phonePush: shouldPushPhone
-        ? {
-            title,
-            body: `正在深度调研 ${previewSenders} 的 ${deepResearchMessages.length} 条飞书消息，点击可随时查看进度`,
-            attention: false,
-          }
-        : undefined,
-      promptBuilder: (sid) =>
-        buildTriagePrompt({
-          messages: deepResearchMessages,
-          analysisSessionId: sid,
-        }),
-    });
+    let sessionId: string;
+    try {
+      const launched = await cognition.createAndPrompt({
+        title,
+        directory: config.runtime.sessionDirectory,
+        agent: "feishu-assistant",
+        taskType: "triage",
+        model: config.runtime.model,
+        phonePush: shouldPushPhone
+          ? {
+              title,
+              body: `正在深度调研 ${previewSenders} 的 ${deepResearchMessages.length} 条飞书消息，点击可随时查看进度`,
+              attention: false,
+            }
+          : undefined,
+        promptBuilder: (sid) =>
+          buildTriagePrompt({
+            messages: deepResearchMessages,
+            analysisSessionId: sid,
+          }),
+      });
+      sessionId = launched.sessionId;
+    } catch (err) {
+      // Do NOT mark deepResearchMessages processed and do NOT advance cursor past them so next poll retries cleanly
+      finalizeCursor(true);
+      throw err;
+    }
+
+    markProcessed(deepResearchMessages, "dispatched");
+    finalizeCursor(hadDispatchFailure);
 
     const prefix =
       quickDrafted > 0 || skippedByL1 > 0

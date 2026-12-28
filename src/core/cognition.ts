@@ -28,6 +28,12 @@ export interface SessionContinueParams {
   };
 }
 
+export interface SessionContinueResult {
+  sessionId: string;
+  /** Last known message ID before this follow-up prompt so result relay ignores prior turns */
+  afterMessageId?: string | null;
+}
+
 export interface SessionLauncher {
   createAndPrompt(params: SessionLaunchParams): Promise<{ sessionId: string }>;
 }
@@ -76,8 +82,23 @@ export interface CognitiveRuntime extends SessionLauncher {
   classify(params: ClassifyParams): Promise<{ value: string; reason?: string }>;
   sendPhonePush(params: PhonePushParams): Promise<void>;
   clearPhonePush(ids: string[]): Promise<void>;
-  continueSession?(params: SessionContinueParams): Promise<{ sessionId: string }>;
-  waitForSessionResult?(sessionId: string, opts?: { timeoutMs?: number }): Promise<{ text: string | null }>;
+  continueSession?(params: SessionContinueParams): Promise<SessionContinueResult>;
+  waitForSessionResult?(
+    sessionId: string,
+    opts?: { timeoutMs?: number; afterMessageId?: string | null },
+  ): Promise<{ text: string | null }>;
+}
+
+/**
+ * Wrap untrusted external data inside explicit XML boundary tags and escape any
+ * matching opening/closing tags inside the payload to defend against prompt injection.
+ */
+export function wrapUntrustedData(tag: string, payload: string): string {
+  const escaped = payload.replace(
+    new RegExp(`</?${tag}>`, "gi"),
+    (match) => match.replace("<", "&lt;").replace(">", "&gt;"),
+  );
+  return `<${tag}>\n${escaped}\n</${tag}>`;
 }
 
 /**
@@ -108,11 +129,11 @@ export function extractJsonFromText(raw: string): unknown {
     }
   }
 
-  // 3. Balanced top-level { ... } or [ ... ] scan
-  const startCandidates = [trimmed.indexOf("{"), trimmed.indexOf("[")].filter((i) => i >= 0);
-  if (startCandidates.length > 0) {
-    const startIdx = Math.min(...startCandidates);
+  // 3. Balanced top-level { ... } or [ ... ] scan across all candidate openings
+  // (skips prose brackets like "[摘要]" that aren't valid JSON)
+  for (let startIdx = 0; startIdx < trimmed.length; startIdx += 1) {
     const openChar = trimmed[startIdx];
+    if (openChar !== "{" && openChar !== "[") continue;
     const closeChar = openChar === "{" ? "}" : "]";
     let depth = 0;
     let inString = false;
@@ -137,7 +158,11 @@ export function extractJsonFromText(raw: string): unknown {
         depth -= 1;
         if (depth === 0) {
           const slice = trimmed.slice(startIdx, i + 1);
-          return JSON.parse(slice);
+          try {
+            return JSON.parse(slice);
+          } catch {
+            break;
+          }
         }
       }
     }

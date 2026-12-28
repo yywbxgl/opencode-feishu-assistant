@@ -172,21 +172,42 @@ export class CardActionRouter {
       });
     }
 
-    if (result.updatedCard && event.token) {
-      try {
-        await this.lark.updateInteractiveCard({
-          token: event.token,
-          card: result.updatedCard,
-        });
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
+    if (result.updatedCard && (event.token || event.messageId)) {
+      let updatedOk = false;
+      let lastUpdateErr = "";
+
+      if (event.token) {
+        try {
+          await this.lark.updateInteractiveCard({
+            token: event.token,
+            card: result.updatedCard,
+          });
+          updatedOk = true;
+        } catch (err) {
+          lastUpdateErr = err instanceof Error ? err.message : String(err);
+        }
+      }
+
+      if (!updatedOk && event.messageId && typeof this.lark.updateCardMessage === "function") {
+        try {
+          await this.lark.updateCardMessage({
+            messageId: event.messageId,
+            card: result.updatedCard,
+          });
+          updatedOk = true;
+        } catch (fallbackErr) {
+          lastUpdateErr = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+        }
+      }
+
+      if (!updatedOk) {
         this.logger.warn("Card action succeeded but UI card update failed", {
           actionKey,
-          error: errMsg,
+          error: lastUpdateErr,
         });
         await this.lark.notifyOwnerError({
           scope: `飞书卡片状态刷新失败 (${actionKey})`,
-          message: errMsg,
+          message: lastUpdateErr || "unknown card update error",
           detail: "对应操作已执行完成，但刷新原卡片界面失败，请以实际发送/配置结果为准。",
           cooldownMs: 0,
         });
@@ -196,7 +217,12 @@ export class CardActionRouter {
     return result;
   }
 
+  isRunning(): boolean {
+    return Boolean(this.child && !this.stopped);
+  }
+
   async start(): Promise<void> {
+    if (this.child && !this.stopped) return;
     this.stopped = false;
     if (!this.selfOpenId) {
       const identity = await this.lark.getSelfIdentity();
@@ -259,6 +285,16 @@ export class CardActionRouter {
       } else {
         this.logger.debug("lark-cli event stderr", { line: trimmed });
       }
+    });
+
+    proc.on("error", (err) => {
+      this.logger.error("Card event consumer spawn error", { error: err.message });
+      void this.lark.notifyOwnerError({
+        scope: "飞书卡片回调监听启动异常",
+        message: err.message,
+        dedupeKey: "card-router-spawn-err",
+        cooldownMs: 15 * 60 * 1000,
+      });
     });
 
     proc.on("close", (code, signal) => {

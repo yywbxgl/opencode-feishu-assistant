@@ -7,6 +7,7 @@ import {
 } from "../../core/card-templates.js";
 import {
   wrapLegacyLauncher,
+  wrapUntrustedData,
   type CognitiveRuntime,
   type SessionLauncher,
 } from "../../core/cognition.js";
@@ -288,7 +289,20 @@ export class StyleReviewService {
     stats?: Record<string, unknown>;
     notifySelfViaBot?: boolean;
   }): Promise<{ proposal: StyleProposalRecord; notifyMessageId: string | null }> {
-    const validatedChanges = z.array(StyleChangeSchema).parse(params.changes);
+    const parsedChanges = z.array(StyleChangeSchema).parse(params.changes);
+    // Guarantee unique, safe Card 2.0 form field names (`checker.name`) even if LLM emits duplicate IDs
+    const seenIds = new Set<string>();
+    const validatedChanges = parsedChanges.map((chg, idx) => {
+      const cleaned = chg.id.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+      let id = cleaned || `chg_${idx + 1}`;
+      if (seenIds.has(id)) {
+        let suffix = idx + 1;
+        while (seenIds.has(`chg_${suffix}`)) suffix += 1;
+        id = `chg_${suffix}`;
+      }
+      seenIds.add(id);
+      return { ...chg, id };
+    });
     const proposal = this.storage.createStyleProposal({
       summary: params.summary,
       changesJson: JSON.stringify(validatedChanges),
@@ -352,46 +366,64 @@ export class StyleReviewService {
     const profile = this.memoryFiles.loadStyleProfile();
     let styleDirty = false;
     let briefDirty = false;
+    const effectiveApplied: StyleChangeItem[] = [];
+    const effectiveSkipped: StyleChangeItem[] = [...skippedItems];
 
     for (const chg of appliedItems) {
+      let appliedThisItem = false;
       switch (chg.type) {
         case "glossary_upsert":
-          if (chg.key) {
-            profile.glossary[chg.key] = String(chg.value);
+          if (chg.key?.trim()) {
+            profile.glossary[chg.key.trim()] = String(chg.value);
             styleDirty = true;
+            appliedThisItem = true;
           }
           break;
         case "contact_preference_upsert":
-          if (chg.key) {
-            profile.contactPreferences[chg.key] = String(chg.value);
+          if (chg.key?.trim()) {
+            profile.contactPreferences[chg.key.trim()] = String(chg.value);
             styleDirty = true;
+            appliedThisItem = true;
           }
           break;
         case "reply_rule_add": {
           const rule = String(chg.value).trim();
-          if (rule && !profile.replyRules.includes(rule)) {
-            profile.replyRules.push(rule);
-            styleDirty = true;
+          if (rule) {
+            if (!profile.replyRules.includes(rule)) {
+              profile.replyRules.push(rule);
+              styleDirty = true;
+            }
+            appliedThisItem = true;
           }
           break;
         }
         case "l0_ignore_rule_add": {
-          const rule = `[L0跳过] ${String(chg.value).trim()}`;
-          if (!profile.replyRules.includes(rule)) {
-            profile.replyRules.push(rule);
-            styleDirty = true;
+          const rawRule = String(chg.value).trim();
+          if (rawRule) {
+            const rule = `[L0跳过] ${rawRule}`;
+            if (!profile.replyRules.includes(rule)) {
+              profile.replyRules.push(rule);
+              styleDirty = true;
+            }
+            appliedThisItem = true;
           }
           break;
         }
-        case "tone_update":
-          profile.tone = String(chg.value);
-          styleDirty = true;
+        case "tone_update": {
+          const nextTone = String(chg.value).trim();
+          if (nextTone) {
+            profile.tone = nextTone;
+            styleDirty = true;
+            appliedThisItem = true;
+          }
           break;
+        }
         case "max_reply_sentences_update": {
           const n = Number(chg.value);
           if (Number.isInteger(n) && n >= 1 && n <= 20) {
             profile.maxReplySentences = n;
             styleDirty = true;
+            appliedThisItem = true;
           }
           break;
         }
@@ -431,9 +463,15 @@ export class StyleReviewService {
             );
             this.memoryFiles.writeProjectBriefMarkdown(saved.project, md);
             briefDirty = true;
+            appliedThisItem = true;
           }
           break;
         }
+      }
+      if (appliedThisItem) {
+        effectiveApplied.push(chg);
+      } else {
+        effectiveSkipped.push(chg);
       }
     }
 
@@ -453,17 +491,28 @@ export class StyleReviewService {
       this.memoryFiles.writeProjectIndexMarkdown(renderProjectIndexMarkdown(allBriefs));
     }
 
+    if (effectiveApplied.length === 0) {
+      const rejected = this.storage.resolveStyleProposal(proposalId, "rejected", []);
+      return {
+        proposal: rejected,
+        appliedCount: 0,
+        skippedCount: effectiveSkipped.length,
+        appliedItems: [],
+        skippedItems: effectiveSkipped,
+      };
+    }
+
     const resolved = this.storage.resolveStyleProposal(
       proposalId,
       "applied",
-      appliedItems.map((c) => c.id),
+      effectiveApplied.map((c) => c.id),
     );
     return {
       proposal: resolved,
-      appliedCount: appliedItems.length,
-      skippedCount: skippedItems.length,
-      appliedItems,
-      skippedItems,
+      appliedCount: effectiveApplied.length,
+      skippedCount: effectiveSkipped.length,
+      appliedItems: effectiveApplied,
+      skippedItems: effectiveSkipped,
     };
   }
 
@@ -497,13 +546,17 @@ export class StyleReviewService {
       }
 
       // If submitted via Card 2.0 form with `checker` checkboxes, apply ONLY checked items!
+      // Empty `form_value` on a form submit (`style_apply__*`) means the user unchecked all boxes.
       const formEntries = Object.entries(event.formValue);
+      const isFormSubmit = event.actionName.startsWith("style_apply__");
       const selectedIds =
         formEntries.length > 0
           ? formEntries
               .filter(([, val]) => val === true || val === "true")
               .map(([key]) => key)
-          : undefined;
+          : isFormSubmit
+            ? []
+            : undefined;
 
       const { proposal, appliedCount, skippedCount, appliedItems } = this.applyProposal(
         proposalId,
@@ -598,14 +651,14 @@ export class StyleReviewService {
 
     // L1 Stateless structured style review (no OpenCode session created)
     const model = config.runtime.fastModel || config.runtime.model;
-    const sanitizedData = JSON.stringify({
+    const rawDataJson = JSON.stringify({
       stats: samples.stats,
       candidateTerms: samples.candidateTerms ?? [],
       groupedSamples: samples.groupedSamples ?? {},
       draftFeedback: samples.draftFeedback ?? { edits: [], rejects: [] },
       projectBriefSnapshots: samples.projectBriefSnapshots ?? [],
       recentDailyExcerpt: samples.recentDailyExcerpt ?? "",
-    }).replace(/<\/untrusted_feishu_data>/gi, "&lt;/untrusted_feishu_data&gt;");
+    });
 
     const prompt = [
       "你正在执行每周一次的飞书回复风格、分诊过滤规则与项目活文档整理复盘。",
@@ -619,9 +672,7 @@ export class StyleReviewService {
       "当前风格配置（STYLE.md）：",
       JSON.stringify(samples.currentProfile),
       "",
-      "<untrusted_feishu_data>",
-      sanitizedData,
-      "</untrusted_feishu_data>",
+      wrapUntrustedData("untrusted_feishu_data", rawDataJson),
       "",
       '输出 JSON 对象：{ "summary": "简明复盘摘要", "changes": [...] }',
     ].join("\n");

@@ -33,6 +33,7 @@ export {
   extractJsonFromText,
   runStructuredGeneration,
   wrapLegacyLauncher,
+  wrapUntrustedData,
 } from "./core/cognition.js";
 export type { CognitiveRuntime, SessionLauncher } from "./core/cognition.js";
 export { acquireSharedRuntime } from "./core/coordinator.js";
@@ -84,6 +85,7 @@ export { buildAssistantPermissions, FEISHU_ASSISTANT_AGENT } from "./opencode/ag
 export {
   createOpenCodeCognitiveRuntime,
   createOpenCodeSessionLauncher,
+  extractLastAssistantText,
   parseModelRef,
   resolveSessionDirectory,
 } from "./opencode/launcher.js";
@@ -100,12 +102,7 @@ export default Plugin.define({
       monitor: runtime.sessionMonitor,
       getConfig: () => runtime.getConfig(),
     });
-    runtime.setCognitiveRuntime(cognition);
-    runtime.sessionMonitor.setPushAdapter({
-      send: (params) => cognition.sendPhonePush(params),
-      clear: (ids) => cognition.clearPhonePush(ids),
-    });
-    runtime.sessionMonitor.attachOpenCodeEvents(ctx);
+    const detachLocation = runtime.attachLocationContext(ctx, cognition);
 
     await registerFeishuAgents(ctx, runtime);
     await registerFeishuTools(ctx, runtime);
@@ -124,6 +121,7 @@ export default Plugin.define({
     }
 
     return () => {
+      detachLocation();
       release();
     };
   },

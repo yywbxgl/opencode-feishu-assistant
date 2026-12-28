@@ -71,4 +71,40 @@ describe("AssistantScheduler & ActiveHours", () => {
     const snapshots = scheduler.getSnapshots();
     expect(snapshots[0]?.lastRun?.consecutiveErrors).toBe(1);
   });
+
+  it("preserves non-reentrant running lock when re-registering an active job in-place", async () => {
+    const storage = new AssistantStorage(":memory:");
+    stores.push(storage);
+    const scheduler = new AssistantScheduler(storage);
+
+    let releaseRun!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseRun = resolve;
+    });
+
+    const def = {
+      id: "inbox-poll",
+      description: "poll",
+      schedule: { type: "interval" as const, everySeconds: 60 },
+      enabled: true,
+      handler: async () => {
+        await gate;
+        return { summary: "done" };
+      },
+    };
+
+    scheduler.register(def);
+    const firstRun = scheduler.runNow("inbox-poll");
+    await Promise.resolve();
+
+    // Re-registering the same job (e.g. via configureJobsFromConfig) MUST NOT wipe the running lock
+    scheduler.register({ ...def });
+    const concurrent = await scheduler.runNow("inbox-poll");
+    expect(concurrent.status).toBe("skipped");
+    expect(concurrent.summary).toContain("still in progress");
+
+    releaseRun();
+    const firstRes = await firstRun;
+    expect(firstRes.status).toBe("ok");
+  });
 });

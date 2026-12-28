@@ -240,4 +240,59 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(briefMd).not.toContain("网关缓冲泄漏");
     expect(briefMd).toContain("产线刷写超时");
   });
+
+  it("deduplicates change IDs on save and treats empty form_value on form submit as zero checked items", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-style-edge-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_style_edge"}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const styleReview = new StyleReviewService(storage, lark, cfgStore);
+    const router = new CardActionRouter(storage, lark, { selfOpenId: "ou_me" });
+    styleReview.registerCardHandlers(router);
+
+    // Duplicate IDs from LLM must be auto-deduplicated so Card 2.0 form field names stay unique
+    const { proposal } = await styleReview.saveAndPushProposal({
+      summary: "重复 ID 去重与全不选测试",
+      changes: [
+        { id: "chg_1", type: "glossary_upsert", key: "DOIP", value: "诊断协议", description: "术语1" },
+        { id: "chg_1", type: "glossary_upsert", key: "OTA", value: "空中升级", description: "术语2" },
+      ],
+    });
+    const storedChanges = JSON.parse(proposal.changesJson) as Array<{ id: string }>;
+    expect(new Set(storedChanges.map((c) => c.id)).size).toBe(2);
+
+    // Submitting form with empty form_value (all boxes unchecked) must reject rather than apply all!
+    const emptySubmitRes = await router.handleRawEvent({
+      event_id: "evt_style_empty_form",
+      operator_id: "ou_me",
+      token: "tok_empty",
+      action_name: `style_apply__${proposal.proposalId}`,
+      form_value: JSON.stringify({}),
+    });
+    expect(emptySubmitRes.ok).toBe(true);
+    expect(emptySubmitRes.action).toBe("style:reject");
+    expect(storage.getStyleProposal(proposal.proposalId)?.status).toBe("rejected");
+    const styleAfter = new MemoryFiles(cfgStore.paths).loadStyleProfile();
+    expect(styleAfter.glossary.DOIP).toBeUndefined();
+    expect(styleAfter.glossary.OTA).toBeUndefined();
+  });
 });

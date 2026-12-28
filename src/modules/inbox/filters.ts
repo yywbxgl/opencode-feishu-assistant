@@ -102,7 +102,18 @@ export function hasSelfReplyAfter(
   selfOpenId: string,
   targetMessageId: string,
   targetCreateTimeMs: number,
+  opts?: {
+    chatType?: "p2p" | "group";
+    targetThreadId?: string | null;
+    targetSenderId?: string;
+    targetSenderName?: string;
+  },
 ): boolean {
+  const isGroup = opts?.chatType === "group";
+  const targetThreadId = opts?.targetThreadId?.trim() || null;
+  const targetSenderId = opts?.targetSenderId?.trim() || "";
+  const targetSenderName = opts?.targetSenderName?.trim() || "";
+
   for (const m of chatMessages) {
     const mid = String(m.message_id ?? "");
     if (!mid || mid === targetMessageId) continue;
@@ -111,7 +122,32 @@ export function hasSelfReplyAfter(
       : {}) as Record<string, unknown>;
     if (String(sender.id ?? "") !== selfOpenId) continue;
     const msgTimeMs = parseTimestampMs(m.create_time);
-    if (msgTimeMs > targetCreateTimeMs) {
+    if (msgTimeMs <= targetCreateTimeMs) continue;
+
+    if (!isGroup) {
+      return true;
+    }
+
+    // In group chats, only treat a later self message as a reply to this target
+    // when it directly quotes the message, shares its thread, or mentions the original sender.
+    const replyTo = String(m.reply_to ?? m.parent_id ?? "").trim();
+    if (replyTo && replyTo === targetMessageId) {
+      return true;
+    }
+    const msgThreadId = String(m.thread_id ?? "").trim();
+    if (targetThreadId && msgThreadId && msgThreadId === targetThreadId) {
+      return true;
+    }
+    const content = String(m.content ?? "");
+    const mentions = Array.isArray(m.mentions) ? (m.mentions as Record<string, unknown>[]) : [];
+    if (
+      targetSenderId &&
+      (mentions.some((mn) => String(mn?.id ?? "") === targetSenderId) ||
+        content.includes(`user_id="${targetSenderId}"`))
+    ) {
+      return true;
+    }
+    if (targetSenderName && content.includes(`@${targetSenderName}`)) {
       return true;
     }
   }

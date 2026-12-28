@@ -165,6 +165,11 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     expect(cjkHits).toHaveLength(1);
     expect(cjkHits[0]?.messageId).toBe("om_new");
 
+    // Multi-keyword CJK search matches even when terms are non-contiguous
+    const multiCjkHits = storage.searchArchiveMessages({ query: "诊断 修复", project: "ALPHA" });
+    expect(multiCjkHits).toHaveLength(1);
+    expect(multiCjkHits[0]?.messageId).toBe("om_new");
+
     const nowMs = Date.parse("2026-12-26T00:00:00Z");
     const usedBytes = storage.getUsedDatabaseBytes();
     expect(usedBytes).toBeGreaterThan(0);

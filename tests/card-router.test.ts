@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CardActionRouter } from "../src/core/card-router.js";
-import { LarkCliClient } from "../src/core/lark-client.js";
+import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
 import { AssistantStorage } from "../src/core/storage.js";
 
 describe("CardActionRouter", () => {
@@ -144,5 +144,64 @@ describe("CardActionRouter", () => {
     expect(alerts[0]).toContain("reply scope missing");
     expect(alerts[1]).toContain("飞书卡片状态刷新失败 (style:apply)");
     expect(alerts[1]).toContain("card token expired");
+  });
+
+  it("falls back to PATCH updateCardMessage when interactive token expires and message_id is present", async () => {
+    const storage = new AssistantStorage(":memory:");
+    stores.push(storage);
+    const calls: string[][] = [];
+    const alerts: string[] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
+      calls.push(args);
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_owner", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("/open-apis/interactive/v1/card/update")) {
+        return {
+          code: 1,
+          stdout: '{"ok":false,"error":{"type":"api","message":"card token expired"}}',
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("PATCH")) {
+        return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+      }
+      if (args.includes("+messages-send") && args.includes("--text")) {
+        alerts.push(opts.stdinText ?? "");
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner, retryTransientTimeouts: false });
+    const router = new CardActionRouter(storage, lark, { selfOpenId: "ou_owner" });
+    router.registerAction("draft:send", async () => ({
+      ok: true,
+      action: "draft:send",
+      updatedCard: { schema: "2.0", header: { title: { content: "已发送" } } },
+    }));
+
+    const res = await router.handleRawEvent({
+      event_id: "evt_fallback_patch",
+      operator_id: "ou_owner",
+      token: "tok_expired",
+      message_id: "om_card_fallback_1",
+      action_value: JSON.stringify({ action: "draft:send", draft_id: "drf_1" }),
+    });
+
+    expect(res.ok).toBe(true);
+    expect(
+      calls.some((a) => a.includes("PATCH") && a.some((x) => x.includes("om_card_fallback_1"))),
+    ).toBe(true);
+    expect(alerts).toHaveLength(0);
   });
 });

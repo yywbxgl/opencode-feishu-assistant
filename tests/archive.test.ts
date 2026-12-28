@@ -141,4 +141,78 @@ describe("Archive module (filters & sync)", () => {
     const cursors = storage.listChatSyncCursors();
     expect(cursors[0]?.lastMessageTime).toBe("2026-12-26T03:00:00Z");
   });
+
+  it("advances cursor across bot-only bursts, propagates feed-group errors, and avoids placeholder ReDoS", async () => {
+    // 1. Long punctuation string + trailing char must return immediately without catastrophic backtracking
+    const t0 = Date.now();
+    expect(isNoiseMessage(`${".".repeat(80)}x`, "text")).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(100);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-arch-bot-cursor-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    // 2. Bot-only batch still advances sync cursor so chat never freezes
+    const botOnlyRunner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args.includes("+feed-group-list")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { groups: [{ group_id: "g1", name: "CI", type: "normal" }] } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+feed-group-list-item")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: { items: [{ chat_name: "CI 告警群", feed_id: "oc_ci", feed_type: "chat" }] },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          data: {
+            messages: [
+              {
+                message_id: "om_ci_bot_1",
+                sender: { id: "cli_bot", name: "Jenkins", sender_type: "app" },
+                msg_type: "text",
+                create_time: "1735200000000",
+                content: "Build #99 failed",
+              },
+            ],
+          },
+        }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+    const lark1 = new LarkCliClient({ cliPath: "/bin/echo" }, { runner: botOnlyRunner });
+    const service1 = new ArchiveService(storage, lark1, cfgStore);
+    const res1 = await service1.syncWatchedChats({ pruneExpired: false });
+    expect(res1.totalInserted).toBe(0);
+    expect(storage.listChatSyncCursors()[0]?.lastMessageTimeMs).toBe(1735200000000);
+    expect(storage.listChatSyncCursors()[0]?.lastMessageTime).toBe(
+      new Date(1735200000000).toISOString(),
+    );
+
+    // 3. Top-level listFeedGroups failure throws instead of silently reporting ok: true
+    const failRunner = vi.fn<LarkCommandRunner>(async () => ({
+      code: 1,
+      stdout: '{"ok":false,"error":{"type":"api","message":"token expired"}}',
+      stderr: "",
+      timedOut: false,
+    }));
+    const lark2 = new LarkCliClient({ cliPath: "/bin/echo" }, { runner: failRunner, retryTransientTimeouts: false });
+    const service2 = new ArchiveService(storage, lark2, cfgStore);
+    await expect(service2.syncWatchedChats({ pruneExpired: false })).rejects.toThrow(/token expired/);
+  });
 });

@@ -832,9 +832,21 @@ export class AssistantStorage {
         }
       }
 
-      // LIKE fallback (handles CJK substrings cleanly even with default unicode61 tokenizer)
-      const likeClauses = [...clauses, "(m.content LIKE ? OR m.sender_name LIKE ? OR m.chat_name LIKE ?)"];
-      const pattern = `%${queryText}%`;
+      // LIKE fallback (handles CJK substrings & multi-keyword queries cleanly)
+      const tokens = queryText
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const escapeLike = (token: string) => token.replace(/[\\%_]/g, "\\$&");
+      const likeClauses = [...clauses];
+      const likeBind: SqlValue[] = [...bind];
+      for (const token of tokens) {
+        likeClauses.push(
+          "(m.content LIKE ? ESCAPE '\\' OR m.sender_name LIKE ? ESCAPE '\\' OR m.chat_name LIKE ? ESCAPE '\\')",
+        );
+        const pattern = `%${escapeLike(token)}%`;
+        likeBind.push(pattern, pattern, pattern);
+      }
       const likeRows = this.db
         .prepare(
           `SELECT m.*
@@ -843,7 +855,7 @@ export class AssistantStorage {
            ORDER BY m.create_time_ms DESC
            LIMIT ?`,
         )
-        .all<Record<string, unknown>>(...bind, pattern, pattern, pattern, limit);
+        .all<Record<string, unknown>>(...likeBind, limit);
       return likeRows.map(mapRow);
     }
 

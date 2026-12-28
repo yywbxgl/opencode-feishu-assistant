@@ -288,6 +288,13 @@ export class BackgroundSessionMonitor {
     }
   }
 
+  detachOpenCodeEvents(): void {
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+  }
+
   attachOpenCodeEvents(ctx: Plugin.Context): void {
     if (this.abortController) return;
     if (!ctx.event || typeof ctx.event.subscribe !== "function") return;

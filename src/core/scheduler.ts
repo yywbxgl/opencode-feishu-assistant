@@ -7,11 +7,13 @@ export interface JobContext {
   jobId: string;
   now: Date;
   manual: boolean;
+  arg?: string;
 }
 
 export interface JobResult {
   summary?: string;
   skipped?: boolean;
+  meta?: Record<string, unknown>;
 }
 
 export interface ScheduledJobDefinition {
@@ -93,8 +95,28 @@ export class AssistantScheduler {
   }
 
   register(def: ScheduledJobDefinition): void {
-    if (this.jobs.has(def.id)) {
-      this.unregister(def.id);
+    const existingManaged = this.jobs.get(def.id);
+    if (existingManaged) {
+      const prev = existingManaged.def;
+      const scheduleChanged =
+        prev.enabled !== def.enabled ||
+        prev.schedule.type !== def.schedule.type ||
+        (prev.schedule.type === "cron" &&
+          def.schedule.type === "cron" &&
+          (prev.schedule.cron !== def.schedule.cron ||
+            prev.schedule.timezone !== def.schedule.timezone)) ||
+        (prev.schedule.type === "interval" &&
+          def.schedule.type === "interval" &&
+          prev.schedule.everySeconds !== def.schedule.everySeconds);
+      existingManaged.def = def;
+      if (this.started && scheduleChanged) {
+        if (def.enabled) {
+          this.armJob(existingManaged);
+        } else {
+          this.disarmJob(existingManaged);
+        }
+      }
+      return;
     }
 
     const existing = this.storage.listJobRuns().find((r) => r.jobId === def.id);
@@ -138,12 +160,15 @@ export class AssistantScheduler {
     this.logger.info("Scheduler stopped");
   }
 
-  async runNow(jobId: string, opts?: { manual?: boolean; now?: Date }): Promise<JobRunRecord> {
+  async runNow(
+    jobId: string,
+    opts?: { manual?: boolean; now?: Date; arg?: string },
+  ): Promise<JobRunRecord & { meta?: Record<string, unknown> }> {
     const managed = this.jobs.get(jobId);
     if (!managed) {
       throw new Error(`Unknown scheduled job: ${jobId}`);
     }
-    return this.executeJob(managed, opts?.manual ?? true, opts?.now ?? new Date());
+    return this.executeJob(managed, opts?.manual ?? true, opts?.now ?? new Date(), opts?.arg);
   }
 
   getSnapshots(): JobRuntimeSnapshot[] {
@@ -188,7 +213,12 @@ export class AssistantScheduler {
     }
   }
 
-  private async executeJob(managed: ManagedJob, manual: boolean, now: Date): Promise<JobRunRecord> {
+  private async executeJob(
+    managed: ManagedJob,
+    manual: boolean,
+    now: Date,
+    arg?: string,
+  ): Promise<JobRunRecord & { meta?: Record<string, unknown> }> {
     const startedAt = now.toISOString();
 
     // Non-reentrant guard
@@ -240,7 +270,7 @@ export class AssistantScheduler {
     });
 
     try {
-      const res = await managed.def.handler({ jobId: managed.def.id, now, manual });
+      const res = await managed.def.handler({ jobId: managed.def.id, now, manual, arg });
       const durationMs = Date.now() - t0;
       managed.runCount += 1;
       managed.consecutiveErrors = 0;
@@ -257,7 +287,7 @@ export class AssistantScheduler {
         runCount: managed.runCount,
       };
       this.storage.recordJobRun(record);
-      return record;
+      return { ...record, meta: res?.meta };
     } catch (err) {
       const durationMs = Date.now() - t0;
       const errMsg = err instanceof Error ? err.message : String(err);

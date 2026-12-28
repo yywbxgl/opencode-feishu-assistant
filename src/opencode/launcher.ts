@@ -9,6 +9,7 @@ import {
   type CognitiveRuntime,
   type PhonePushParams,
   type SessionContinueParams,
+  type SessionContinueResult,
   type SessionLaunchParams,
   type SessionLauncher,
   type StructuredGenerationParams,
@@ -67,11 +68,23 @@ export function resolveSessionDirectory(
   return fallback ? path.resolve(fallback) : process.cwd();
 }
 
-function extractLastAssistantText(messages: unknown): string | null {
+export function extractLastAssistantText(
+  messages: unknown,
+  afterMessageId?: string | null,
+): string | null {
   if (!Array.isArray(messages)) return null;
+  const stopAfterId = afterMessageId?.trim() || null;
+
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i] as Record<string, unknown> | undefined;
-    if (!msg || msg.role !== "assistant") continue;
+    if (!msg) continue;
+    if (stopAfterId && typeof msg.id === "string" && msg.id === stopAfterId) {
+      break;
+    }
+    const isAssistant = msg.type === "assistant" || msg.role === "assistant";
+    if (!isAssistant) continue;
+    if (msg.finish === "error") continue;
+
     const content = msg.content;
     if (typeof content === "string" && content.trim()) {
       return content.trim();
@@ -270,8 +283,22 @@ export function createOpenCodeCognitiveRuntime(
       }
     },
 
-    async continueSession(params: SessionContinueParams): Promise<{ sessionId: string }> {
+    async continueSession(params: SessionContinueParams): Promise<SessionContinueResult> {
       const title = params.title ?? `[飞书对话续接] ${params.sessionId}`;
+      let afterMessageId: string | null = null;
+      if (typeof ctx.session?.context === "function") {
+        try {
+          const existing = await ctx.session.context({ sessionID: params.sessionId });
+          if (Array.isArray(existing) && existing.length > 0) {
+            const last = existing[existing.length - 1] as Record<string, unknown> | undefined;
+            if (last && typeof last.id === "string" && last.id.trim()) {
+              afterMessageId = last.id.trim();
+            }
+          }
+        } catch {
+          // Non-fatal: continue without message cursor
+        }
+      }
       monitor?.trackSession({
         sessionId: params.sessionId,
         taskType: params.taskType ?? "bot-chat",
@@ -290,12 +317,12 @@ export function createOpenCodeCognitiveRuntime(
           attention: params.phonePush.attention ?? false,
         });
       }
-      return { sessionId: params.sessionId };
+      return { sessionId: params.sessionId, afterMessageId };
     },
 
     async waitForSessionResult(
       sessionId: string,
-      waitOpts?: { timeoutMs?: number },
+      waitOpts?: { timeoutMs?: number; afterMessageId?: string | null },
     ): Promise<{ text: string | null }> {
       const waitFn = ctx.session?.wait;
       const contextFn = ctx.session?.context;
@@ -303,19 +330,25 @@ export function createOpenCodeCognitiveRuntime(
         return { text: null };
       }
       const timeoutMs = waitOpts?.timeoutMs ?? 120_000;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       const timeoutPromise = new Promise<"timeout">((resolve) => {
-        const t = setTimeout(() => resolve("timeout"), timeoutMs);
-        t.unref?.();
+        timer = setTimeout(() => resolve("timeout"), timeoutMs);
+        timer.unref?.();
       });
-      const outcome = await Promise.race([
-        waitFn({ sessionID: sessionId }).then(() => "done" as const),
-        timeoutPromise,
-      ]);
-      if (outcome === "timeout") {
+      const waitPromise = waitFn({ sessionID: sessionId })
+        .then(() => "done" as const)
+        .catch(() => "error" as const);
+      let outcome: "done" | "timeout" | "error";
+      try {
+        outcome = await Promise.race([waitPromise, timeoutPromise]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      if (outcome !== "done") {
         return { text: null };
       }
       const messages = await contextFn({ sessionID: sessionId });
-      return { text: extractLastAssistantText(messages) };
+      return { text: extractLastAssistantText(messages, waitOpts?.afterMessageId) };
     },
   };
 }

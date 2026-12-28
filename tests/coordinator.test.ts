@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import type { Plugin } from "@opencode/plugin";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CognitiveRuntime } from "../src/core/cognition.js";
 import { acquireSharedRuntime } from "../src/core/coordinator.js";
 
 describe("RuntimeCoordinator (cross-location singleton)", () => {
@@ -35,5 +37,55 @@ describe("RuntimeCoordinator (cross-location singleton)", () => {
     expect(third.runtime).not.toBe(first.runtime);
     expect(third.runtime.storage.getKv("probe")).toBe("alive");
     third.release();
+  });
+
+  it("fails over cognitiveRuntime and event subscription to surviving location when one location detaches", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-coord-multi-"));
+    tempDirs.push(dir);
+    const { runtime, release } = acquireSharedRuntime(dir);
+
+    const makeCtx = () =>
+      ({
+        event: {
+          subscribe: vi.fn(async function* ({ signal }: { signal?: AbortSignal }) {
+            while (!signal?.aborted) {
+              await new Promise((r) => setTimeout(r, 10));
+            }
+          }),
+        },
+      }) as unknown as Plugin.Context;
+
+    const makeCog = (tag: string): CognitiveRuntime => ({
+      hasStatelessGeneration: () => true,
+      generateText: vi.fn(async () => ({ text: tag })),
+      generateStructured: vi.fn(),
+      classify: vi.fn(async () => ({ value: tag })),
+      sendPhonePush: vi.fn(async () => {}),
+      clearPhonePush: vi.fn(async () => {}),
+      createAndPrompt: vi.fn(async () => ({ sessionId: tag })),
+    });
+
+    const ctxA = makeCtx();
+    const cogA = makeCog("A");
+    const ctxB = makeCtx();
+    const cogB = makeCog("B");
+
+    const detachA = runtime.attachLocationContext(ctxA, cogA);
+    const detachB = runtime.attachLocationContext(ctxB, cogB);
+    expect(runtime.getCognitiveRuntime()).toBe(cogB);
+
+    // Detaching B must restore cogA instead of leaving dead cogB attached
+    detachB();
+    expect(runtime.getCognitiveRuntime()).toBe(cogA);
+
+    // Re-attaching B and detaching A must switch event subscription cleanly onto ctxB
+    const detachB2 = runtime.attachLocationContext(ctxB, cogB);
+    detachA();
+    expect(runtime.getCognitiveRuntime()).toBe(cogB);
+    expect(ctxB.event.subscribe).toHaveBeenCalledTimes(1);
+
+    detachB2();
+    expect(runtime.getCognitiveRuntime()).toBeNull();
+    release();
   });
 });

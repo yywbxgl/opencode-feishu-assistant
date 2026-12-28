@@ -7,7 +7,7 @@ import type {
   AssistantStorage,
   SearchArchiveParams,
 } from "../../core/storage.js";
-import { isBotSender, normalizeArchivedMessage } from "./filters.js";
+import { isBotSender, normalizeArchivedMessage, parseTimestampMs } from "./filters.js";
 
 const DEFAULT_MAX_PAGES_PER_CHAT = 3;
 const DEFAULT_INITIAL_LOOKBACK_HOURS = 72;
@@ -97,35 +97,39 @@ export class ArchiveService {
     const excludeTagSet = new Set(archiveCfg.excludeTags.map((s) => s.trim()).filter(Boolean));
     let discoveredFromTags = 0;
 
-    try {
-      const groups = await this.lark.listFeedGroups();
-      for (const group of groups) {
-        if (excludeTagSet.has(group.name)) continue;
-        if (includeSet.size > 0 && !includeSet.has(group.name)) continue;
+    const groups = await this.lark.listFeedGroups();
+    for (const group of groups) {
+      if (excludeTagSet.has(group.name)) continue;
+      if (includeSet.size > 0 && !includeSet.has(group.name)) continue;
 
-        const meta = parseFeedTagMeta(group.name, archiveCfg);
-        if (!meta.enabled) continue;
+      const meta = parseFeedTagMeta(group.name, archiveCfg);
+      if (!meta.enabled) continue;
 
-        const items = await this.lark.listFeedGroupItems(group.groupId);
-        for (const item of items) {
-          if (excludeChatSet.has(item.chatId)) continue;
-          if (merged.has(item.chatId)) continue;
-
-          discoveredFromTags += 1;
-          merged.set(item.chatId, {
-            chatId: item.chatId,
-            name: item.chatName || item.chatId,
-            project: meta.project,
-            includeBots: meta.includeBots,
-            source: "feed_tag",
-            tagName: group.name,
-          });
-        }
+      let items: Array<{ chatId: string; chatName: string; feedType: string; updateTimeMs: number }>;
+      try {
+        items = await this.lark.listFeedGroupItems(group.groupId);
+      } catch (err) {
+        this.logger.warn("Failed to list chats for Feishu feed tag", {
+          groupId: group.groupId,
+          tagName: group.name,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        continue;
       }
-    } catch (err) {
-      this.logger.warn("Failed to auto-discover chats from Feishu feed tags", {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      for (const item of items) {
+        if (excludeChatSet.has(item.chatId)) continue;
+        if (merged.has(item.chatId)) continue;
+
+        discoveredFromTags += 1;
+        merged.set(item.chatId, {
+          chatId: item.chatId,
+          name: item.chatName || item.chatId,
+          project: meta.project,
+          includeBots: meta.includeBots,
+          source: "feed_tag",
+          tagName: group.name,
+        });
+      }
     }
 
     if (archiveCfg.includeShortcuts) {
@@ -220,16 +224,24 @@ export class ArchiveService {
         let maxTimeMs = cursor?.lastMessageTimeMs ?? 0;
 
         for (const raw of rawMsgs) {
+          // Always advance sync cursor across all fetched messages (including skipped bot messages)
+          // so consecutive bot floods cannot freeze the chat cursor permanently.
+          const rawTimeStr = String(raw.create_time ?? "").trim();
+          const rawTimeMs = parseTimestampMs(raw.create_time);
+          if (rawTimeMs >= maxTimeMs && rawTimeMs > 0) {
+            maxTimeMs = rawTimeMs;
+            maxTime =
+              rawTimeStr && !/^\d+$/.test(rawTimeStr)
+                ? rawTimeStr
+                : new Date(rawTimeMs).toISOString();
+          }
+
           if (!chat.includeBots && isBotSender(raw.sender)) {
             continue;
           }
           const item = normalizeArchivedMessage(raw, chat, NOISE_FILTER_ENABLED);
           if (!item) continue;
           normalized.push(item);
-          if (item.createTimeMs >= maxTimeMs && item.createTime) {
-            maxTimeMs = item.createTimeMs;
-            maxTime = item.createTime;
-          }
         }
 
         const { inserted, skipped } = this.storage.upsertArchiveMessages(normalized);

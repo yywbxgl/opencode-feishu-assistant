@@ -502,10 +502,14 @@ export async function registerFeishuTools(
     editor.add({
       name: "update_config",
       description:
-        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs.",
+        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs / listeners (sensitive fields such as `lark.cliPath` and `security.permissions` must be edited manually in `config.json`).",
       input: z.object({
         timezone: z.string().min(1).optional(),
-        lark: z.record(z.string(), z.unknown()).optional(),
+        lark: z
+          .object({
+            defaultProfile: z.string().min(1).optional(),
+          })
+          .optional(),
         modules: z
           .object({
             inbox: z.record(z.string(), z.unknown()).optional(),
@@ -516,13 +520,14 @@ export async function registerFeishuTools(
           })
           .optional(),
         knowledgeSources: z.record(z.string(), z.unknown()).optional(),
-        security: z.record(z.string(), z.unknown()).optional(),
         runtime: z.record(z.string(), z.unknown()).optional(),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
+        const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
         const deepMerge = (target: Record<string, unknown>, patch: Record<string, unknown>) => {
           for (const [k, v] of Object.entries(patch)) {
+            if (FORBIDDEN_KEYS.has(k)) continue;
             if (
               v &&
               typeof v === "object" &&
@@ -532,7 +537,7 @@ export async function registerFeishuTools(
               !Array.isArray(target[k])
             ) {
               deepMerge(target[k] as Record<string, unknown>, v as Record<string, unknown>);
-            } else {
+            } else if (v !== undefined) {
               target[k] = v;
             }
           }
@@ -541,16 +546,17 @@ export async function registerFeishuTools(
         const saved = runtime.configStore.update((cfg) => {
           const mutable = cfg as unknown as Record<string, unknown>;
           if (input.timezone) cfg.timezone = input.timezone;
-          if (input.lark) deepMerge(mutable.lark as Record<string, unknown>, input.lark);
+          if (input.lark?.defaultProfile) {
+            cfg.lark.defaultProfile = input.lark.defaultProfile;
+          }
           if (input.modules) deepMerge(mutable.modules as Record<string, unknown>, input.modules);
           if (input.knowledgeSources) {
             deepMerge(mutable.knowledgeSources as Record<string, unknown>, input.knowledgeSources);
           }
-          if (input.security) deepMerge(mutable.security as Record<string, unknown>, input.security);
           if (input.runtime) deepMerge(mutable.runtime as Record<string, unknown>, input.runtime);
         });
 
-        runtime.configureJobsFromConfig();
+        await runtime.applyConfigChanges();
         return jsonContent({
           ok: true,
           configPath: runtime.configStore.paths.configPath,
@@ -579,17 +585,10 @@ export async function registerFeishuTools(
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
         runtime.configureJobsFromConfig();
-        if (input.job_id === "daily-digest" && input.date_label) {
-          const cog = runtime.getCognitiveRuntime();
-          if (!cog) {
-            return jsonContent({ ok: false, error: "cognitive runtime not attached" });
-          }
-          const res = await runtime.dailyDigest.runDailyDigestCycle(cog, {
-            dateLabel: input.date_label,
-          });
-          return jsonContent({ ok: true, result: res });
-        }
-        const result = await runtime.scheduler.runNow(input.job_id, { manual: true });
+        const result = await runtime.scheduler.runNow(input.job_id, {
+          manual: true,
+          arg: input.job_id === "daily-digest" ? input.date_label : undefined,
+        });
         return jsonContent({ ok: result.status !== "error", result });
       },
     });
