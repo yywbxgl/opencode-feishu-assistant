@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { AssistantStorage } from "../src/core/storage.js";
+import { AssistantStorage, isProcessAlive } from "../src/core/storage.js";
 
 describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
   const stores: AssistantStorage[] = [];
@@ -68,6 +68,33 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     expect(storage.acquireOrRenewLease("leader", "owner_b", 10_000, now + 20_000)).toBe(true);
     expect(storage.releaseLease("leader", "owner_a")).toBe(false);
     expect(storage.releaseLease("leader", "owner_b")).toBe(true);
+  });
+
+  it("immediately takes over an unexpired leader lease when the previous owner PID is dead", () => {
+    const storage = makeStorage();
+    const now = 1_700_000_000_000;
+
+    expect(isProcessAlive(process.pid)).toBe(true);
+    expect(isProcessAlive(0)).toBe(false);
+    expect(isProcessAlive(-1)).toBe(false);
+
+    expect(storage.acquireOrRenewLease("leader", "old_owner", 30_000, now)).toBe(true);
+    // Simulate stale lease left behind by a dead process
+    storage.db.prepare("UPDATE leader_leases SET pid = ? WHERE lease_key = ?").run(999_999, "leader");
+
+    // Blocked while PID is reported alive
+    expect(
+      storage.acquireOrRenewLease("leader", "new_owner", 30_000, now + 5_000, {
+        isPidAlive: () => true,
+      }),
+    ).toBe(false);
+
+    // Immediately taken over when PID is no longer alive
+    expect(
+      storage.acquireOrRenewLease("leader", "new_owner", 30_000, now + 5_000, {
+        isPidAlive: () => false,
+      }),
+    ).toBe(true);
   });
 
   it("archives group messages, supports FTS5 + CJK search, and prunes expired rows", () => {
@@ -219,6 +246,7 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     expect(applied.status).toBe("applied");
     expect(() => storage.resolveStyleProposal(proposal.proposalId, "rejected")).toThrow(/already applied/);
 
+    expect(storage.getSummaryStats().projectBriefs).toBe(0);
     storage.upsertProjectBrief({
       project: "ALPHA",
       title: "Alpha Brief",
@@ -227,5 +255,6 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     });
     expect(storage.getProjectBrief("alpha")?.title).toBe("Alpha Brief");
     expect(storage.listProjectBriefs()).toHaveLength(1);
+    expect(storage.getSummaryStats().projectBriefs).toBe(1);
   });
 });

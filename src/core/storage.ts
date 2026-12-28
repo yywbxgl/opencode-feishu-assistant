@@ -5,6 +5,19 @@ export function utcNowIso(): string {
   return new Date().toISOString();
 }
 
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    // EPERM indicates the process exists under another user; ESRCH indicates it has exited.
+    return code === "EPERM";
+  }
+}
+
 export type DraftStatus = "pending" | "sent" | "rejected";
 
 export interface DraftRecord {
@@ -103,6 +116,18 @@ export interface StyleProposalRecord {
   createdAt: string;
   updatedAt: string;
   resolvedAt: string | null;
+}
+
+export interface SummaryStats {
+  dbPath: string;
+  driver: string;
+  dbUsedMb: number;
+  pollCursor: string | null;
+  pendingDrafts: number;
+  sentDrafts: number;
+  archivedMessages: number;
+  projectBriefs: number;
+  pendingProposals: number;
 }
 
 export interface JobRunRecord {
@@ -370,13 +395,25 @@ export class AssistantStorage {
   // Leader Lease (cross-process / multi-location singleton coordination)
   // -------------------------------------------------------------------------
 
-  acquireOrRenewLease(leaseKey: string, ownerId: string, ttlMs: number, nowMs = Date.now()): boolean {
+  acquireOrRenewLease(
+    leaseKey: string,
+    ownerId: string,
+    ttlMs: number,
+    nowMs = Date.now(),
+    opts?: { isPidAlive?: (pid: number) => boolean },
+  ): boolean {
+    const checkAlive = opts?.isPidAlive ?? isProcessAlive;
     return this.db.transaction(() => {
       const existing = this.db
-        .prepare("SELECT owner_id, expires_at_ms FROM leader_leases WHERE lease_key = ?")
-        .get<{ owner_id: string; expires_at_ms: number }>(leaseKey);
+        .prepare("SELECT owner_id, pid, expires_at_ms FROM leader_leases WHERE lease_key = ?")
+        .get<{ owner_id: string; pid: number; expires_at_ms: number }>(leaseKey);
 
-      if (existing && existing.owner_id !== ownerId && existing.expires_at_ms > nowMs) {
+      if (
+        existing &&
+        existing.owner_id !== ownerId &&
+        existing.expires_at_ms > nowMs &&
+        checkAlive(existing.pid)
+      ) {
         return false;
       }
 
@@ -1076,7 +1113,7 @@ export class AssistantStorage {
     }));
   }
 
-  getSummaryStats(): Record<string, unknown> {
+  getSummaryStats(): SummaryStats {
     const pendingDrafts = Number(
       this.db.prepare("SELECT COUNT(*) AS cnt FROM drafts WHERE status = 'pending'").get<{ cnt: number }>()?.cnt ?? 0,
     );
@@ -1085,6 +1122,9 @@ export class AssistantStorage {
     );
     const archivedMessages = Number(
       this.db.prepare("SELECT COUNT(*) AS cnt FROM chat_archive_messages").get<{ cnt: number }>()?.cnt ?? 0,
+    );
+    const projectBriefs = Number(
+      this.db.prepare("SELECT COUNT(*) AS cnt FROM project_briefs").get<{ cnt: number }>()?.cnt ?? 0,
     );
     const pendingProposals = Number(
       this.db
@@ -1100,6 +1140,7 @@ export class AssistantStorage {
       pendingDrafts,
       sentDrafts,
       archivedMessages,
+      projectBriefs,
       pendingProposals,
     };
   }
