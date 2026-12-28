@@ -179,10 +179,37 @@ export function resolveSessionResourceDir(sessionId?: string, rootDir?: string):
   return path.join(root, safeSession);
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+function formatLarkErrorDetail(errObj: Record<string, unknown>): { detail: string; code: string } {
+  const code = errObj.code !== undefined && errObj.code !== null ? String(errObj.code).trim() : "";
+  const type = String(errObj.type ?? "error");
+  const message = String(errObj.message ?? JSON.stringify(errObj));
+  const hint = errObj.hint ? ` (hint: ${String(errObj.hint)})` : "";
+  return {
+    code,
+    detail: `${type}${code ? `(${code})` : ""}: ${message}${hint}`,
+  };
+}
+
+function isRateLimitError(detail: string, errCode: string): boolean {
+  return (
+    errCode === "9499" ||
+    errCode === "99991400" ||
+    /too many request|rate[\s_-]*limit|HTTP\s*429/i.test(detail)
+  );
+}
+
 export class LarkCliClient {
   private readonly config: LarkConfig;
   private readonly runner: LarkCommandRunner;
   private readonly logger: Logger;
+  private readonly rateLimitBackoffMs: number;
   private resolvedCliPath: string | null = null;
   private cachedIdentity: SelfIdentity | null = null;
   private readonly externalChatCache = new Map<string, boolean>();
@@ -190,7 +217,7 @@ export class LarkCliClient {
 
   constructor(
     config?: Partial<LarkConfig>,
-    opts?: { runner?: LarkCommandRunner; logger?: Logger },
+    opts?: { runner?: LarkCommandRunner; logger?: Logger; rateLimitBackoffMs?: number },
   ) {
     this.config = {
       cliPath: config?.cliPath,
@@ -200,6 +227,7 @@ export class LarkCliClient {
     };
     this.runner = opts?.runner ?? defaultCommandRunner;
     this.logger = opts?.logger ?? createLogger("lark-client");
+    this.rateLimitBackoffMs = opts?.rateLimitBackoffMs ?? 1500;
   }
 
   resolveCli(): string {
@@ -218,10 +246,12 @@ export class LarkCliClient {
     const fullArgs =
       profile && profile !== "default" ? ["--profile", profile, ...args] : [...args];
     const timeoutMs = opts?.timeoutMs ?? this.config.timeoutMs;
-    const maxAttempts = this.config.retryTransientTimeouts ? 2 : 1;
+    const retryEnabled = this.config.retryTransientTimeouts;
+    const maxTimeoutAttempts = retryEnabled ? 2 : 1;
+    const maxRateLimitAttempts = retryEnabled ? 3 : 1;
 
     let lastError: LarkCliError | null = null;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= maxRateLimitAttempts; attempt += 1) {
       let result: LarkCommandRunnerResult;
       try {
         result = await this.runner(exe, fullArgs, {
@@ -239,7 +269,7 @@ export class LarkCliClient {
           `lark-cli ${fullArgs.slice(0, 3).join(" ")} timed out after ${timeoutMs}ms`,
           { transient: true },
         );
-        if (attempt < maxAttempts) {
+        if (attempt < maxTimeoutAttempts) {
           this.logger.warn("Transient lark-cli timeout, retrying once", {
             cmd: fullArgs.slice(0, 3).join(" "),
           });
@@ -251,13 +281,27 @@ export class LarkCliClient {
       const payload = parseJsonDefensively(result.stdout);
 
       if (result.code !== 0) {
-        const errObj = payload?.error as Record<string, unknown> | undefined;
-        const detail = errObj
-          ? `${String(errObj.type ?? "error")}: ${String(errObj.message ?? JSON.stringify(errObj))}${errObj.hint ? ` (hint: ${String(errObj.hint)})` : ""}`
-          : result.stderr.trim() || result.stdout.trim() || `exit code ${String(result.code)}`;
+        const errPayload = payload ?? parseJsonDefensively(result.stderr);
+        const errObj = errPayload?.error as Record<string, unknown> | undefined;
+        const formatted = errObj ? formatLarkErrorDetail(errObj) : null;
+        const detail =
+          formatted?.detail ??
+          (result.stderr.trim() || result.stdout.trim() || `exit code ${String(result.code)}`);
         const isTimeoutMsg = /timeout|ETIMEDOUT|ECONNRESET|deadline exceeded/i.test(detail);
-        lastError = new LarkCliError(`lark-cli failed: ${detail}`, { transient: isTimeoutMsg });
-        if (isTimeoutMsg && attempt < maxAttempts) {
+        const isRateLimited = isRateLimitError(detail, formatted?.code ?? "");
+        const isTransient = isTimeoutMsg || isRateLimited;
+        lastError = new LarkCliError(`lark-cli failed: ${detail}`, { transient: isTransient });
+        if (isRateLimited && attempt < maxRateLimitAttempts) {
+          const delayMs = this.rateLimitBackoffMs * attempt;
+          this.logger.warn("Transient lark-cli rate limit, backing off and retrying", {
+            detail,
+            attempt,
+            delayMs,
+          });
+          if (delayMs > 0) await sleep(delayMs);
+          continue;
+        }
+        if (isTimeoutMsg && attempt < maxTimeoutAttempts) {
           this.logger.warn("Transient lark-cli network error, retrying once", { detail });
           continue;
         }
@@ -272,9 +316,21 @@ export class LarkCliClient {
 
       if (payload.ok === false) {
         const errObj = payload.error as Record<string, unknown> | undefined;
-        throw new LarkCliError(
-          `lark-cli API error: ${String(errObj?.message ?? JSON.stringify(payload))}`,
-        );
+        const formatted = errObj ? formatLarkErrorDetail(errObj) : null;
+        const detail = formatted?.detail ?? String(errObj?.message ?? JSON.stringify(payload));
+        const isRateLimited = isRateLimitError(detail, formatted?.code ?? "");
+        lastError = new LarkCliError(`lark-cli API error: ${detail}`, { transient: isRateLimited });
+        if (isRateLimited && attempt < maxRateLimitAttempts) {
+          const delayMs = this.rateLimitBackoffMs * attempt;
+          this.logger.warn("Transient lark-cli API rate limit, backing off and retrying", {
+            detail,
+            attempt,
+            delayMs,
+          });
+          if (delayMs > 0) await sleep(delayMs);
+          continue;
+        }
+        throw lastError;
       }
 
       return payload;

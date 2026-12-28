@@ -62,6 +62,46 @@ describe("LarkCliClient", () => {
     await expect(client.runJson(["auth", "status"])).rejects.toThrow(/token expired.*run auth login/);
   });
 
+  it("parses JSON error from stderr and retries transient rate limit (code 9499)", async () => {
+    const rateLimitStderr = JSON.stringify({
+      ok: false,
+      identity: "user",
+      error: { type: "api", code: 9499, message: "too many request" },
+    });
+    const runner = vi
+      .fn<LarkCommandRunner>()
+      .mockResolvedValueOnce({ code: 1, stdout: "", stderr: rateLimitStderr, timedOut: false })
+      .mockResolvedValueOnce({
+        code: 0,
+        stdout: '{"ok":true,"data":{"messages":[{"message_id":"om_ok"}]}}',
+        stderr: "",
+        timedOut: false,
+      });
+
+    const client = new LarkCliClient(
+      { cliPath: "/bin/echo", retryTransientTimeouts: true },
+      { runner, rateLimitBackoffMs: 0 },
+    );
+    const msgs = await client.searchMessages({ query: "", pageSize: 50 });
+    expect(msgs).toHaveLength(1);
+    expect(runner).toHaveBeenCalledTimes(2);
+
+    // When retries are disabled, stderr JSON is formatted cleanly instead of raw JSON dump
+    const failRunner = vi.fn<LarkCommandRunner>().mockResolvedValue({
+      code: 1,
+      stdout: "",
+      stderr: rateLimitStderr,
+      timedOut: false,
+    });
+    const noRetryClient = new LarkCliClient(
+      { cliPath: "/bin/echo", retryTransientTimeouts: false },
+      { runner: failRunner, rateLimitBackoffMs: 0 },
+    );
+    await expect(noRetryClient.runJson(["im", "+messages-search"])).rejects.toThrow(
+      /lark-cli failed: api\(9499\): too many request$/,
+    );
+  });
+
   it("filters out p2p chats when reading feed shortcuts and reads feed_card_id", async () => {
     const runner = vi.fn<LarkCommandRunner>().mockResolvedValue({
       code: 0,
