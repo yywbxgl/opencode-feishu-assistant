@@ -987,7 +987,11 @@ export class AssistantStorage {
       .run(messageId, utcNowIso(), proposalId);
   }
 
-  resolveStyleProposal(proposalId: string, status: "applied" | "rejected"): StyleProposalRecord {
+  resolveStyleProposal(
+    proposalId: string,
+    status: "applied" | "rejected",
+    appliedChangeIds?: string[],
+  ): StyleProposalRecord {
     return this.db.transaction(() => {
       const existing = this.getStyleProposal(proposalId);
       if (!existing) throw new Error(`Style proposal not found: ${proposalId}`);
@@ -995,13 +999,27 @@ export class AssistantStorage {
         throw new Error(`Style proposal ${proposalId} is already ${existing.status}`);
       }
       const now = utcNowIso();
+      let nextStatsJson = existing.statsJson;
+      if (appliedChangeIds !== undefined) {
+        let statsObj: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(existing.statsJson);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            statsObj = parsed as Record<string, unknown>;
+          }
+        } catch {
+          statsObj = {};
+        }
+        statsObj.appliedChangeIds = appliedChangeIds;
+        nextStatsJson = JSON.stringify(statsObj);
+      }
       this.db
         .prepare(
           `UPDATE style_proposals
-           SET status = ?, updated_at = ?, resolved_at = ?
+           SET status = ?, stats_json = ?, updated_at = ?, resolved_at = ?
            WHERE proposal_id = ? AND status = 'pending'`,
         )
-        .run(status, now, now, proposalId);
+        .run(status, nextStatsJson, now, now, proposalId);
       const updated = this.getStyleProposal(proposalId);
       if (!updated) throw new Error(`Style proposal disappeared: ${proposalId}`);
       return updated;

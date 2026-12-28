@@ -28,20 +28,36 @@ function chatLabel(draft: DraftRecord): string {
   return `群聊 · ${draft.chatName || draft.chatId}（${draft.senderName}）`;
 }
 
-export function buildPendingApprovalCard(draft: DraftRecord): Record<string, unknown> {
+function formatShortTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function buildDraftHeaderMeta(draft: DraftRecord): {
+  label: string;
+  title: string;
+  subtitle: string;
+} {
   const label = chatLabel(draft);
-  const origExcerpt = truncate(cleanFeishuHtml(draft.originalContent), 280);
   const title =
     draft.chatType === "p2p" ? `${draft.senderName} 发来私聊` : `${draft.senderName} @了你`;
   const subtitle =
     draft.chatType === "p2p" ? "单聊消息" : `群聊 · ${draft.chatName || draft.chatId}`;
+  return { label, title, subtitle };
+}
 
+function buildDraftContextElements(draft: DraftRecord): Record<string, unknown>[] {
+  const origExcerpt = truncate(cleanFeishuHtml(draft.originalContent), 280);
   const taskLines =
     draft.suggestedTasks.length > 0
       ? `\n\n**识别事项**\n${draft.suggestedTasks.map((t) => `- ${t}`).join("\n")}`
       : "";
 
-  const elements: Record<string, unknown>[] = [
+  return [
     {
       tag: "column_set",
       flex_mode: "none",
@@ -89,6 +105,24 @@ export function buildPendingApprovalCard(draft: DraftRecord): Record<string, unk
       ],
     },
   ];
+}
+
+function buildDraftFooterElement(draft: DraftRecord): Record<string, unknown> {
+  const footerParts = [`草稿 ${draft.draftId}`];
+  if (draft.analysisSessionId) {
+    footerParts.push(`Session: ${draft.analysisSessionId}`);
+  }
+  return {
+    tag: "markdown",
+    content: `<font color='grey'>${footerParts.join(" · ")}</font>`,
+    text_size: "notation",
+    margin: "0px",
+  };
+}
+
+export function buildPendingApprovalCard(draft: DraftRecord): Record<string, unknown> {
+  const { label, title, subtitle } = buildDraftHeaderMeta(draft);
+  const elements: Record<string, unknown>[] = buildDraftContextElements(draft);
 
   const sendButton: Record<string, unknown> = draft.isExternal
     ? {
@@ -192,16 +226,7 @@ export function buildPendingApprovalCard(draft: DraftRecord): Record<string, unk
     columns: actionColumns,
   });
 
-  const footerParts = [`草稿 ${draft.draftId}`];
-  if (draft.analysisSessionId) {
-    footerParts.push(`Session: ${draft.analysisSessionId}`);
-  }
-  elements.push({
-    tag: "markdown",
-    content: `<font color='grey'>${footerParts.join(" · ")}</font>`,
-    text_size: "notation",
-    margin: "0px",
-  });
+  elements.push(buildDraftFooterElement(draft));
 
   return {
     schema: "2.0",
@@ -233,23 +258,86 @@ export function buildResolvedDraftCard(
   const isSent = draft.status === "sent";
   const tagText = isSent ? "已发送" : "已丢弃";
   const template = isSent ? "green" : "grey";
-  const label = chatLabel(draft);
+  const { title, subtitle } = buildDraftHeaderMeta(draft);
+  const replyBody = truncate(draft.replyText, 2000) || "(空回复)";
+  const sentTime = formatShortTime(draft.sentAt);
 
-  const bodyLines = [
-    `**会话**：${label}`,
-    isSent ? `**已发送回复**\n${draft.replyText}` : "**状态**：草稿已丢弃，未对外发送。",
-  ];
-  if (resultNote) {
-    bodyLines.push(`\n<font color='grey'>${resultNote}</font>`);
+  const elements: Record<string, unknown>[] = buildDraftContextElements(draft);
+
+  const replyHeading = isSent
+    ? draft.userEdited
+      ? "**已发送回复** <font color='grey'>（已人工微调）</font>"
+      : "**已发送回复**"
+    : "**原拟定回复** <font color='grey'>（已丢弃，未对外发送）</font>";
+
+  elements.push({
+    tag: "column_set",
+    flex_mode: "none",
+    background_style: isSent ? "green-50" : "grey-50",
+    margin: "0px 0px 12px 0px",
+    columns: [
+      {
+        tag: "column",
+        width: "weighted",
+        weight: 1,
+        padding: "10px 12px",
+        vertical_spacing: "4px",
+        elements: [
+          {
+            tag: "markdown",
+            content: `${replyHeading}\n${replyBody}`,
+            text_size: "normal",
+            margin: "0px",
+          },
+        ],
+      },
+    ],
+  });
+
+  const statusButtonLabel = isSent
+    ? sentTime
+      ? `✓ 已回复（个人账号 · ${sentTime}）`
+      : "✓ 已回复（个人账号）"
+    : "已丢弃草稿（未对外发送）";
+
+  elements.push({
+    tag: "button",
+    text: { tag: "plain_text", content: statusButtonLabel },
+    type: "default",
+    width: "fill",
+    disabled: true,
+    margin: draft.messageAppLink ? "0px 0px 8px 0px" : "0px 0px 10px 0px",
+  });
+
+  if (draft.messageAppLink) {
+    elements.push({
+      tag: "button",
+      text: { tag: "plain_text", content: "定位原消息" },
+      type: "default",
+      width: "fill",
+      behaviors: [{ type: "open_url", default_url: draft.messageAppLink }],
+      margin: "0px 0px 8px 0px",
+    });
   }
+
+  if (resultNote?.trim()) {
+    elements.push({
+      tag: "markdown",
+      content: `<font color='grey'>${resultNote.trim()}</font>`,
+      text_size: "notation",
+      margin: "0px 0px 4px 0px",
+    });
+  }
+
+  elements.push(buildDraftFooterElement(draft));
 
   return {
     schema: "2.0",
-    config: baseCardConfig(`[${tagText}] ${label}`),
+    config: baseCardConfig(`[${tagText}] ${title}`),
     header: {
       template,
-      title: { tag: "plain_text", content: `${tagText} · ${draft.senderName}` },
-      subtitle: { tag: "plain_text", content: label },
+      title: { tag: "plain_text", content: title },
+      subtitle: { tag: "plain_text", content: subtitle },
       text_tag_list: [
         {
           tag: "text_tag",
@@ -261,14 +349,7 @@ export function buildResolvedDraftCard(
     body: {
       direction: "vertical",
       padding: "12px",
-      elements: [
-        {
-          tag: "markdown",
-          content: bodyLines.join("\n\n"),
-          text_size: "normal",
-          margin: "0px",
-        },
-      ],
+      elements,
     },
   };
 }
@@ -565,23 +646,120 @@ const STYLE_TYPE_LABELS: Record<string, string> = {
   max_reply_sentences_update: "最大句数",
 };
 
-function formatStyleChangeTitle(c: StyleProposalCardChange): string {
+function formatStyleChangeTitlePlain(c: StyleProposalCardChange): string {
   const typeLabel = STYLE_TYPE_LABELS[c.type] ?? c.type;
   if (c.key) {
-    return `**[${typeLabel}] ${c.key}**`;
+    return `[${typeLabel}] ${c.key}`;
   }
-  return `**[${typeLabel}] ${truncate(c.description, 42)}**`;
+  return `[${typeLabel}] ${truncate(c.description, 42)}`;
 }
 
-function formatStyleChangeBody(c: StyleProposalCardChange): string {
+function formatStyleChangeTitle(c: StyleProposalCardChange): string {
+  return `**${formatStyleChangeTitlePlain(c)}**`;
+}
+
+function formatStyleChangeBody(
+  c: StyleProposalCardChange,
+  prefix = "拟写入",
+  useCodeKey = true,
+): string {
   if (c.value !== undefined && String(c.value).trim() !== "") {
     const valStr = String(c.value).trim();
     if (c.key) {
-      return `拟写入：\`${c.key}\` → ${valStr}`;
+      const keyDisplay = useCodeKey ? `\`${c.key}\`` : c.key;
+      return `${prefix}：${keyDisplay} → ${valStr}`;
     }
-    return `拟写入：${valStr}`;
+    return `${prefix}：${valStr}`;
   }
   return c.description;
+}
+
+function buildStyleEvidencePanel(changes: StyleProposalCardChange[]): Record<string, unknown> | null {
+  const evidenced = changes.filter((c) => c.evidence && c.evidence.trim().length > 0);
+  if (evidenced.length === 0) return null;
+
+  const evidenceMd = evidenced
+    .map((c) => {
+      const label = STYLE_TYPE_LABELS[c.type] ?? c.type;
+      const head = c.key ? `[${label}] ${c.key}` : `[${label}] ${c.id}`;
+      return `**${head}**\n${c.evidence!.trim()}`;
+    })
+    .join("\n\n");
+
+  return {
+    tag: "collapsible_panel",
+    expanded: false,
+    padding: "8px 10px",
+    margin: "0px 0px 10px 0px",
+    border: { color: "grey", corner_radius: "6px" },
+    header: {
+      title: {
+        tag: "plain_text",
+        content: `查看全部完整样本依据（${evidenced.length} 条，点击展开）`,
+      },
+      icon: {
+        tag: "standard_icon",
+        token: "down-small-ccm_outlined",
+        size: "16px 16px",
+      },
+      icon_position: "right",
+      icon_expanded_angle: -180,
+    },
+    elements: [
+      {
+        tag: "markdown",
+        content: evidenceMd,
+        text_size: "notation",
+        margin: "0px",
+      },
+    ],
+  };
+}
+
+function parseStyleChangesJson(changesJson: string): StyleProposalCardChange[] {
+  try {
+    const parsed = JSON.parse(changesJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => ({
+        id: String(item.id ?? ""),
+        type: String(item.type ?? ""),
+        key: typeof item.key === "string" ? item.key : undefined,
+        value:
+          typeof item.value === "string" || typeof item.value === "number"
+            ? item.value
+            : undefined,
+        description: String(item.description ?? ""),
+        evidence: typeof item.evidence === "string" ? item.evidence : undefined,
+      }))
+      .filter((item) => item.id.length > 0 && item.type.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function parseAppliedChangeIdsFromStats(statsJson: string): string[] | null {
+  try {
+    const parsed = JSON.parse(statsJson);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      Array.isArray((parsed as Record<string, unknown>).appliedChangeIds)
+    ) {
+      return ((parsed as Record<string, unknown>).appliedChangeIds as unknown[]).map(String);
+    }
+  } catch {
+    // ignore malformed statsJson
+  }
+  return null;
+}
+
+export interface ResolvedStyleProposalCardOptions {
+  changes?: StyleProposalCardChange[];
+  appliedIds?: string[];
+  note?: string;
 }
 
 export function buildStyleProposalCard(
@@ -649,44 +827,9 @@ export function buildStyleProposalCard(
     },
   ];
 
-  const evidenced = changes.filter((c) => c.evidence && c.evidence.trim().length > 0);
-  if (evidenced.length > 0) {
-    const evidenceMd = evidenced
-      .map((c) => {
-        const label = STYLE_TYPE_LABELS[c.type] ?? c.type;
-        const head = c.key ? `[${label}] ${c.key}` : `[${label}] ${c.id}`;
-        return `**${head}**\n${c.evidence!.trim()}`;
-      })
-      .join("\n\n");
-
-    bodyElements.push({
-      tag: "collapsible_panel",
-      expanded: false,
-      padding: "8px 10px",
-      margin: "0px 0px 10px 0px",
-      border: { color: "grey", corner_radius: "6px" },
-      header: {
-        title: {
-          tag: "plain_text",
-          content: `查看全部完整样本依据（${evidenced.length} 条，点击展开）`,
-        },
-        icon: {
-          tag: "standard_icon",
-          token: "down-small-ccm_outlined",
-          size: "16px 16px",
-        },
-        icon_position: "right",
-        icon_expanded_angle: -180,
-      },
-      elements: [
-        {
-          tag: "markdown",
-          content: evidenceMd,
-          text_size: "notation",
-          margin: "0px",
-        },
-      ],
-    });
+  const evidencePanel = buildStyleEvidencePanel(changes);
+  if (evidencePanel) {
+    bodyElements.push(evidencePanel);
   }
 
   bodyElements.push({
@@ -729,21 +872,140 @@ export function buildStyleProposalCard(
 
 export function buildResolvedStyleProposalCard(
   proposal: StyleProposalRecord,
-  note?: string,
+  noteOrOpts?: string | ResolvedStyleProposalCardOptions,
 ): Record<string, unknown> {
+  const opts: ResolvedStyleProposalCardOptions =
+    typeof noteOrOpts === "string" ? { note: noteOrOpts } : (noteOrOpts ?? {});
   const applied = proposal.status === "applied";
-  const tag = applied ? "已采纳" : "已忽略";
+  const changes = opts.changes ?? parseStyleChangesJson(proposal.changesJson);
+  const storedAppliedIds = parseAppliedChangeIdsFromStats(proposal.statsJson);
+
+  let appliedSet: Set<string>;
+  if (!applied) {
+    appliedSet = new Set();
+  } else if (opts.appliedIds !== undefined) {
+    appliedSet = new Set(opts.appliedIds);
+  } else if (storedAppliedIds !== null) {
+    appliedSet = new Set(storedAppliedIds);
+  } else {
+    appliedSet = new Set(changes.map((c) => c.id));
+  }
+
+  const totalCount = changes.length;
+  const appliedCount = applied ? changes.filter((c) => appliedSet.has(c.id)).length : 0;
+  const tagText = applied
+    ? totalCount > 0
+      ? `已采纳 · ${appliedCount}/${totalCount}项`
+      : "已采纳"
+    : "已忽略";
+
+  const bodyElements: Record<string, unknown>[] = [];
+
+  if (changes.length > 0) {
+    changes.forEach((c, idx) => {
+      const isItemApplied = applied && appliedSet.has(c.id);
+      if (isItemApplied) {
+        bodyElements.push({
+          tag: "markdown",
+          content: `✅ ${formatStyleChangeTitle(c)}`,
+          text_size: "normal",
+          margin: "0px 0px 2px 0px",
+        });
+        bodyElements.push({
+          tag: "markdown",
+          content: formatStyleChangeBody(c, "已写入", true),
+          text_size: "normal",
+          margin: "0px 0px 4px 24px",
+        });
+      } else {
+        const suffix = applied ? "（未勾选跳过）" : "（已忽略）";
+        bodyElements.push({
+          tag: "markdown",
+          content: `⏭️ <font color='grey'>${formatStyleChangeTitlePlain(c)}${suffix}</font>`,
+          text_size: "normal",
+          margin: "0px 0px 2px 0px",
+        });
+        bodyElements.push({
+          tag: "markdown",
+          content: `<font color='grey'>${formatStyleChangeBody(c, "原建议", false)}</font>`,
+          text_size: "normal",
+          margin: "0px 0px 4px 24px",
+        });
+      }
+
+      if (idx < changes.length - 1) {
+        bodyElements.push({
+          tag: "hr",
+          margin: "4px 0px",
+        });
+      }
+    });
+  } else {
+    bodyElements.push({
+      tag: "markdown",
+      content:
+        opts.note?.trim() ||
+        (applied
+          ? "已将建议合并写入你的个人风格配置（`styleProfile`），后续拟稿立即生效。"
+          : "已忽略本次提案，未修改个人风格配置。"),
+      text_size: "normal",
+      margin: "0px 0px 8px 0px",
+    });
+  }
+
+  const resolvedTime = formatShortTime(proposal.resolvedAt);
+  const timeSuffix = resolvedTime ? ` · ${resolvedTime}` : "";
+  const statusBtnText = applied
+    ? totalCount > 0
+      ? `✓ 已生效 · 采纳 ${appliedCount}/${totalCount} 项（已写入 styleProfile）`
+      : `✓ 已生效（已写入 styleProfile${timeSuffix}）`
+    : "已忽略本次提案（未修改 styleProfile）";
+
+  bodyElements.push({
+    tag: "button",
+    text: { tag: "plain_text", content: statusBtnText },
+    type: "default",
+    width: "fill",
+    disabled: true,
+    margin: "8px 0px 10px 0px",
+  });
+
+  const evidencePanel = buildStyleEvidencePanel(changes);
+  if (evidencePanel) {
+    bodyElements.push(evidencePanel);
+  }
+
+  if (changes.length > 0 && opts.note?.trim()) {
+    bodyElements.push({
+      tag: "markdown",
+      content: `<font color='grey'>${opts.note.trim()}</font>`,
+      text_size: "notation",
+      margin: "0px 0px 4px 0px",
+    });
+  }
+
+  const footerParts = [`提案 ${proposal.proposalId}`];
+  if (resolvedTime) {
+    footerParts.push(`${applied ? "生效于" : "处理于"} ${resolvedTime}`);
+  }
+  bodyElements.push({
+    tag: "markdown",
+    content: `<font color='grey'>${footerParts.join(" · ")}</font>`,
+    text_size: "notation",
+    margin: "0px",
+  });
+
   return {
     schema: "2.0",
-    config: baseCardConfig(`[${tag}] 风格进化提案`),
+    config: baseCardConfig(`[${applied ? "已采纳" : "已忽略"}] ${proposal.summary}`),
     header: {
       template: applied ? "green" : "grey",
-      title: { tag: "plain_text", content: `风格进化提案 · ${tag}` },
+      title: { tag: "plain_text", content: "个人回复风格进化提案" },
       subtitle: { tag: "plain_text", content: proposal.summary },
       text_tag_list: [
         {
           tag: "text_tag",
-          text: { tag: "plain_text", content: tag },
+          text: { tag: "plain_text", content: tagText },
           color: applied ? "green" : "neutral",
         },
       ],
@@ -751,18 +1013,7 @@ export function buildResolvedStyleProposalCard(
     body: {
       direction: "vertical",
       padding: "12px",
-      elements: [
-        {
-          tag: "markdown",
-          content:
-            note ||
-            (applied
-              ? "已将建议合并写入你的个人风格配置（`styleProfile`），后续拟稿立即生效。"
-              : "已忽略本次提案，未修改个人风格配置。"),
-          text_size: "normal",
-          margin: "0px",
-        },
-      ],
+      elements: bodyElements,
     },
   };
 }

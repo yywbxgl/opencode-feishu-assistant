@@ -20,6 +20,10 @@ export {
   buildResolvedStyleProposalCard,
   buildStyleProposalCard,
 } from "./core/card-templates.js";
+export type {
+  ResolvedStyleProposalCardOptions,
+  StyleProposalCardChange,
+} from "./core/card-templates.js";
 export {
   extractJsonFromText,
   runStructuredGeneration,

@@ -95,7 +95,15 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
     const cards: Array<[string, Record<string, unknown>]> = [
       ["pending_approval_internal", buildPendingApprovalCard({ ...SAMPLE_DRAFT, isExternal: false })],
       ["pending_approval_external", buildPendingApprovalCard({ ...SAMPLE_DRAFT, isExternal: true })],
-      ["resolved_draft_sent", buildResolvedDraftCard({ ...SAMPLE_DRAFT, status: "sent" })],
+      [
+        "resolved_draft_sent",
+        buildResolvedDraftCard({
+          ...SAMPLE_DRAFT,
+          status: "sent",
+          userEdited: true,
+          sentAt: "2026-12-26T06:30:00.000Z",
+        }),
+      ],
       ["resolved_draft_rejected", buildResolvedDraftCard({ ...SAMPLE_DRAFT, status: "rejected" })],
       [
         "at_all_notice",
@@ -165,6 +173,34 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
         buildResolvedStyleProposalCard({ ...SAMPLE_PROPOSAL, status: "applied" }),
       ],
       [
+        "resolved_style_applied_with_items",
+        buildResolvedStyleProposalCard(
+          {
+            ...SAMPLE_PROPOSAL,
+            status: "applied",
+            changesJson: JSON.stringify([
+              {
+                id: "chg_1",
+                type: "glossary_upsert",
+                key: "DoIP",
+                value: "基于 IP 的汽车诊断协议（ISO 13400）",
+                description: "新增 DoIP 术语",
+                evidence: "本周出现 5 次完整上下文依据。",
+              },
+              {
+                id: "chg_2",
+                type: "l0_ignore_rule_add",
+                value: "群内同时 @ 多人的例行提醒无需生成收到草稿",
+                description: "新增 L0 忽略规则",
+                evidence: "对应丢弃草稿 drf_2b3eeb80。",
+              },
+            ]),
+            statsJson: JSON.stringify({ appliedChangeIds: ["chg_1"] }),
+            resolvedAt: "2026-12-26T08:15:00.000Z",
+          },
+        ),
+      ],
+      [
         "resolved_style_rejected",
         buildResolvedStyleProposalCard({ ...SAMPLE_PROPOSAL, status: "rejected" }),
       ],
@@ -174,6 +210,89 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
       expect(validateFeishuCard20(card), `Card ${name} failed schema validation`).toEqual([]);
       expect((card.config as Record<string, unknown>).width_mode).toBe("fill");
     }
+  });
+
+  it("preserves full context in resolved draft cards with green/grey header, read-only reply block, disabled status button & active jump link", () => {
+    const sentCard = buildResolvedDraftCard({
+      ...SAMPLE_DRAFT,
+      status: "sent",
+      userEdited: true,
+      replyText: "已复核，合入吧。",
+      sentAt: "2026-12-26T06:30:00.000Z",
+    });
+    const sentJson = JSON.stringify(sentCard);
+    expect((sentCard.header as Record<string, unknown>).template).toBe("green");
+    expect(sentJson).toContain("原消息内容");
+    expect(sentJson).toContain("Please check PR");
+    expect(sentJson).toContain("任务分析");
+    expect(sentJson).toContain("Review patchset");
+    expect(sentJson).toContain("green-50");
+    expect(sentJson).toContain("已人工微调");
+    expect(sentJson).toContain("已复核，合入吧。");
+    expect(sentJson).toContain("drf_test");
+    expect(sentJson).toContain("ses_abc");
+
+    const elements = (sentCard.body as { elements: Record<string, unknown>[] }).elements;
+    expect(elements.some((el) => el.tag === "form" || el.tag === "input")).toBe(false);
+    const statusBtn = elements.find((el) => el.tag === "button" && el.disabled === true);
+    expect(statusBtn).toBeDefined();
+    expect(JSON.stringify(statusBtn)).toContain("已回复");
+    const linkBtn = elements.find(
+      (el) =>
+        el.tag === "button" &&
+        !el.disabled &&
+        JSON.stringify(el.behaviors ?? []).includes("https://applink.feishu.cn/x"),
+    );
+    expect(linkBtn).toBeDefined();
+
+    const rejectedCard = buildResolvedDraftCard({ ...SAMPLE_DRAFT, status: "rejected" });
+    expect((rejectedCard.header as Record<string, unknown>).template).toBe("grey");
+    expect(JSON.stringify(rejectedCard)).toContain("原拟定回复");
+    expect(JSON.stringify(rejectedCard)).toContain("已丢弃草稿");
+  });
+
+  it("preserves all style changes, ✅/⏭️ statuses, evidence panel & disabled button in resolved style proposal cards", () => {
+    const changes = [
+      {
+        id: "chg_1",
+        type: "glossary_upsert",
+        key: "DoIP",
+        value: "基于 IP 的汽车诊断协议（ISO 13400）",
+        description: "新增 DoIP 术语",
+        evidence: "本周出现 5 次完整上下文依据。",
+      },
+      {
+        id: "chg_2",
+        type: "reply_rule_add",
+        value: "排查结论优先给出复现步骤",
+        description: "新增回复规则",
+        evidence: "对应历史回复样本。",
+      },
+    ];
+    const resolvedCard = buildResolvedStyleProposalCard({
+      ...SAMPLE_PROPOSAL,
+      status: "applied",
+      changesJson: JSON.stringify(changes),
+      statsJson: JSON.stringify({ appliedChangeIds: ["chg_1"] }),
+      resolvedAt: "2026-12-26T08:15:00.000Z",
+    });
+
+    expect(validateFeishuCard20(resolvedCard)).toEqual([]);
+    const header = resolvedCard.header as Record<string, unknown>;
+    expect(header.template).toBe("green");
+    expect(JSON.stringify(header.text_tag_list)).toContain("已采纳 · 1/2项");
+
+    const elements = (resolvedCard.body as { elements: Record<string, unknown>[] }).elements;
+    expect(elements.some((el) => el.tag === "form" || el.tag === "checker")).toBe(false);
+    const json = JSON.stringify(resolvedCard);
+    expect(json).toContain("✅ **[术语] DoIP**");
+    expect(json).toContain("已写入：`DoIP` → 基于 IP 的汽车诊断协议（ISO 13400）");
+    expect(json).toContain("⏭️ <font color='grey'>[回复规则] 新增回复规则（未勾选跳过）</font>");
+    expect(json).toContain("原建议：排查结论优先给出复现步骤");
+    expect(json).toContain("查看全部完整样本依据（2 条，点击展开）");
+    const statusBtn = elements.find((el) => el.tag === "button" && el.disabled === true);
+    expect(statusBtn).toBeDefined();
+    expect(JSON.stringify(statusBtn)).toContain("采纳 1/2 项");
   });
 
   it("rejects malformed Card 2.0 structures (column_set.elements & behaviors on form submit button)", () => {

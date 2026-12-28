@@ -91,7 +91,16 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     });
 
     expect(callbackRes.ok).toBe(true);
-    expect(storage.getStyleProposal(proposal.proposalId)?.status).toBe("applied");
+    const resolvedProposal = storage.getStyleProposal(proposal.proposalId);
+    expect(resolvedProposal?.status).toBe("applied");
+    expect(JSON.parse(resolvedProposal?.statsJson ?? "{}").appliedChangeIds).toEqual([
+      "chg_1",
+      "chg_3",
+    ]);
+    const updatedCardJson = JSON.stringify(callbackRes.updatedCard);
+    expect(updatedCardJson).toContain("✅ **[术语] SOMEIP**");
+    expect(updatedCardJson).toContain("⏭️ <font color='grey'>[联系人偏好] 张三（未勾选跳过）</font>");
+    expect(updatedCardJson).toContain("采纳 2/3 项");
 
     const updatedCfg = cfgStore.load();
     expect(updatedCfg.styleProfile.glossary.SOMEIP).toBe("车载以太网面向服务通信协议");

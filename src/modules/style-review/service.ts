@@ -310,7 +310,7 @@ export class StyleReviewService {
       : [];
 
     if (appliedItems.length === 0) {
-      const rejected = this.storage.resolveStyleProposal(proposalId, "rejected");
+      const rejected = this.storage.resolveStyleProposal(proposalId, "rejected", []);
       return {
         proposal: rejected,
         appliedCount: 0,
@@ -360,7 +360,11 @@ export class StyleReviewService {
     });
     this.memoryFiles.saveStyleProfile(updatedConfig.styleProfile);
 
-    const resolved = this.storage.resolveStyleProposal(proposalId, "applied");
+    const resolved = this.storage.resolveStyleProposal(
+      proposalId,
+      "applied",
+      appliedItems.map((c) => c.id),
+    );
     return {
       proposal: resolved,
       appliedCount: appliedItems.length,
@@ -371,7 +375,7 @@ export class StyleReviewService {
   }
 
   rejectProposal(proposalId: string): StyleProposalRecord {
-    return this.storage.resolveStyleProposal(proposalId, "rejected");
+    return this.storage.resolveStyleProposal(proposalId, "rejected", []);
   }
 
   registerCardHandlers(cardRouter: CardActionRouter): void {
@@ -422,24 +426,20 @@ export class StyleReviewService {
         return {
           ok: true,
           action: "style:reject",
-          updatedCard: buildResolvedStyleProposalCard(
-            proposal,
-            "未勾选任何建议，已忽略本次提案，未修改个人风格配置。",
-          ),
+          updatedCard: buildResolvedStyleProposalCard(proposal, {
+            appliedIds: [],
+            note: "未勾选任何建议，已忽略本次提案，未修改个人风格配置。",
+          }),
           meta: { proposalId, appliedCount: 0, skippedCount },
         };
       }
 
-      const appliedSummary = appliedItems
-        .map((item) => `- ${item.key ? `**${item.key}**` : item.description}`)
-        .join("\n");
-      const note =
-        `已采纳 **${appliedCount}** 项${skippedCount > 0 ? `（跳过 ${skippedCount} 项）` : ""}并写入你的个人风格配置（\`styleProfile\`）：\n${appliedSummary}`;
-
       return {
         ok: true,
         action: "style:apply",
-        updatedCard: buildResolvedStyleProposalCard(proposal, note),
+        updatedCard: buildResolvedStyleProposalCard(proposal, {
+          appliedIds: appliedItems.map((item) => item.id),
+        }),
         meta: { proposalId, appliedCount, skippedCount },
       };
     };
@@ -461,7 +461,7 @@ export class StyleReviewService {
       return {
         ok: true,
         action: "style:reject",
-        updatedCard: buildResolvedStyleProposalCard(resolved),
+        updatedCard: buildResolvedStyleProposalCard(resolved, { appliedIds: [] }),
         meta: { proposalId },
       };
     };

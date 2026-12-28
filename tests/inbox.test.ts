@@ -236,6 +236,12 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(sentDraft?.status).toBe("sent");
     expect(sentDraft?.userEdited).toBe(true);
     expect(sentDraft?.replyText).toBe("看完了，已给 +2，可以直接合入。");
+    const updatedDraftCardJson = JSON.stringify(res.updatedCard);
+    expect(updatedDraftCardJson).toContain("PR 好了吗？");
+    expect(updatedDraftCardJson).toContain("已看代码，无阻塞");
+    expect(updatedDraftCardJson).toContain("green-50");
+    expect(updatedDraftCardJson).toContain("已人工微调");
+    expect(updatedDraftCardJson).toContain("看完了，已给 +2，可以直接合入。");
     expect(calls.some((a) => a.includes("+messages-reply") && a.includes("--as") && a.includes("user"))).toBe(true);
     expect(calls.some((a) => a.includes("/open-apis/interactive/v1/card/update"))).toBe(true);
   });
