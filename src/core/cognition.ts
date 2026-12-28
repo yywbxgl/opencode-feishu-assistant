@@ -15,6 +15,19 @@ export interface SessionLaunchParams {
   };
 }
 
+export interface SessionContinueParams {
+  sessionId: string;
+  text: string;
+  taskType?: string;
+  title?: string;
+  /** Optional native push notification to the OpenCode Mobile App */
+  phonePush?: {
+    title?: string;
+    body: string;
+    attention?: boolean;
+  };
+}
+
 export interface SessionLauncher {
   createAndPrompt(params: SessionLaunchParams): Promise<{ sessionId: string }>;
 }
@@ -63,6 +76,7 @@ export interface CognitiveRuntime extends SessionLauncher {
   classify(params: ClassifyParams): Promise<{ value: string; reason?: string }>;
   sendPhonePush(params: PhonePushParams): Promise<void>;
   clearPhonePush(ids: string[]): Promise<void>;
+  continueSession?(params: SessionContinueParams): Promise<{ sessionId: string }>;
   waitForSessionResult?(sessionId: string, opts?: { timeoutMs?: number }): Promise<{ text: string | null }>;
 }
 

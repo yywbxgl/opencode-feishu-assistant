@@ -529,4 +529,265 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(capturedPrompt).toContain('"reply_to": "om_old_file"');
     expect(capturedPrompt).toContain("feishu_download_message_resource");
   });
+
+  it("debounces very fresh P2P bursts and batches consecutive messages from the same chat into one Card 2.0", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-batch-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const tBase = Date.parse("2026-12-28T10:00:00.000Z");
+    let currentMessages = [
+      {
+        message_id: "om_b1",
+        chat_id: "oc_bob",
+        chat_type: "p2p",
+        sender: { id: "ou_bob", name: "Bob", sender_type: "user" },
+        create_time: new Date(tBase).toISOString(),
+        content: "在吗",
+      },
+    ];
+
+    const sentCards: Array<Record<string, unknown>> = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search") && args.includes("p2p")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { messages: currentMessages } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-send")) {
+        if (opts?.stdinText) sentCards.push(JSON.parse(opts.stdinText));
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { message_id: `om_card_${sentCards.length}` } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [], external: false } }), stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+
+    const generateStructured = vi.fn(async ({ schema }: { schema: { parse: (v: unknown) => unknown } }) =>
+      schema.parse({
+        decision: "quick_reply",
+        reason: "合并回复 Bob 的连发消息",
+        analysis: "Bob 询问明天下午是否方便对齐接口",
+        replyText: "在的，明天下午三点方便，到时候直接聊。",
+      }),
+    );
+    const runtime = {
+      hasStatelessGeneration: () => true,
+      generateText: vi.fn(async () => ({ text: "{}" })),
+      generateStructured,
+      classify: vi.fn(async () => ({ value: "quick_reply" })),
+      createAndPrompt: vi.fn(async () => ({ sessionId: "unused" })),
+      sendPhonePush: vi.fn(async () => {}),
+      clearPhonePush: vi.fn(async () => {}),
+    };
+
+    // Poll 1: 5s after "在吗" (< 20s debounce) -> deferred without calling L1 or marking processed
+    const r1 = await inbox.runPollCycle(runtime, { nowMs: tBase + 5_000 });
+    expect(r1.deferredCount).toBe(1);
+    expect(r1.quickDrafted).toBe(0);
+    expect(generateStructured).not.toHaveBeenCalled();
+    expect(storage.isMessageProcessed("om_b1")).toBe(false);
+
+    // Bob finishes his burst with 2 more messages
+    currentMessages = [
+      ...currentMessages,
+      {
+        message_id: "om_b2",
+        chat_id: "oc_bob",
+        chat_type: "p2p",
+        sender: { id: "ou_bob", name: "Bob", sender_type: "user" },
+        create_time: new Date(tBase + 8_000).toISOString(),
+        content: "问个事",
+      },
+      {
+        message_id: "om_b3",
+        chat_id: "oc_bob",
+        chat_type: "p2p",
+        sender: { id: "ou_bob", name: "Bob", sender_type: "user" },
+        create_time: new Date(tBase + 12_000).toISOString(),
+        content: "明天下午三点对齐下接口方便吗？",
+      },
+    ];
+
+    // Poll 2: 35s after tBase (newest message is 23s old >= 20s) -> batched into ONE L1 call & ONE Card 2.0!
+    const r2 = await inbox.runPollCycle(runtime, { nowMs: tBase + 35_000 });
+    expect(r2.deferredCount).toBe(0);
+    expect(r2.quickDrafted).toBe(1);
+    expect(generateStructured).toHaveBeenCalledTimes(1);
+    expect(sentCards).toHaveLength(1);
+
+    const pending = storage.listDrafts({ status: "pending" }).drafts;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.messageId).toBe("om_b3");
+    expect(pending[0]?.originalContent).toBe("在吗\n问个事\n明天下午三点对齐下接口方便吗？");
+  });
+
+  it("reconciles manually-replied pending drafts in-place and intercepts duplicate sends at card confirmation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-manual-replied-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const calls: string[][] = [];
+    let chatMessages: Record<string, unknown>[] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      calls.push(args);
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+chat-messages-list")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { messages: chatMessages } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, data: { message_id: "om_bot_card_1", external: false } }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+    const router = new CardActionRouter(storage, lark, { selfOpenId: "ou_me" });
+    inbox.registerCardHandlers(router);
+
+    // Case A: Background reconciliation greys out a pending draft once user replies manually in original chat
+    storage.markMessageProcessed({
+      messageId: "om_orig_a",
+      chatId: "oc_chat_a",
+      chatType: "p2p",
+      senderId: "ou_alice",
+      senderName: "Alice",
+      createTime: "2026-12-28T09:00:00Z",
+      status: "dispatched",
+    });
+    const { draft: draftA } = await inbox.createAndPushDraft({
+      messageId: "om_orig_a",
+      chatId: "oc_chat_a",
+      chatType: "p2p",
+      chatName: "Alice",
+      senderId: "ou_alice",
+      senderName: "Alice",
+      originalContent: "周会纪要发一下？",
+      analysis: "索要周会纪要",
+      replyText: "我这就发你。",
+      notifySelfViaBot: true,
+    });
+
+    chatMessages = [
+      {
+        message_id: "om_manual_reply_a",
+        sender: { id: "ou_me", name: "Owner", sender_type: "user" },
+        create_time: "2026-12-28T09:02:00Z",
+        content: "刚发你邮箱了",
+      },
+      {
+        message_id: "om_orig_a",
+        sender: { id: "ou_alice", name: "Alice", sender_type: "user" },
+        create_time: "2026-12-28T09:00:00Z",
+        content: "周会纪要发一下？",
+      },
+    ];
+
+    const rec = await inbox.reconcileManuallyRepliedPendingDrafts();
+    expect(rec.reconciled).toBe(1);
+    expect(storage.getDraft(draftA.draftId)?.status).toBe("rejected");
+    expect(storage.getDraft(draftA.draftId)?.rejectReason).toBe("manual_replied");
+    expect(
+      calls.some((a) => a.includes("PATCH") && a.some((x) => x.includes("/open-apis/im/v1/messages/om_bot_card_1"))),
+    ).toBe(true);
+
+    // Case B: Card send click is intercepted if owner manually replied after draft creation
+    storage.markMessageProcessed({
+      messageId: "om_orig_b",
+      chatId: "oc_chat_b",
+      chatType: "p2p",
+      senderId: "ou_bob",
+      senderName: "Bob",
+      createTime: "2026-12-28T09:10:00Z",
+      status: "dispatched",
+    });
+    const { draft: draftB } = await inbox.createAndPushDraft({
+      messageId: "om_orig_b",
+      chatId: "oc_chat_b",
+      chatType: "p2p",
+      chatName: "Bob",
+      senderId: "ou_bob",
+      senderName: "Bob",
+      originalContent: "构建好了吗？",
+      analysis: "询问构建状态",
+      replyText: "好了，刚过。",
+      notifySelfViaBot: true,
+    });
+
+    chatMessages = [
+      {
+        message_id: "om_manual_reply_b",
+        sender: { id: "ou_me", name: "Owner", sender_type: "user" },
+        create_time: "2026-12-28T09:11:00Z",
+        content: "刚跑完了，绿了",
+      },
+    ];
+
+    const clickRes = await router.handleRawEvent({
+      event_id: "evt_send_dup_guard",
+      operator_id: "ou_me",
+      token: "tok_b",
+      action_name: `send__${draftB.draftId}`,
+      action_value: JSON.stringify({ action: "draft:send", draft_id: draftB.draftId }),
+      form_value: JSON.stringify({ reply_text: "好了，刚过。" }),
+    });
+
+    expect(clickRes.ok).toBe(true);
+    expect(clickRes.action).toBe("draft:manual_replied");
+    expect(storage.getDraft(draftB.draftId)?.status).toBe("rejected");
+    expect(storage.getDraft(draftB.draftId)?.rejectReason).toBe("manual_replied");
+    // Must NEVER invoke replyAsUser when manual reply already exists!
+    expect(calls.some((a) => a.includes("+messages-reply"))).toBe(false);
+    expect(JSON.stringify(clickRes.updatedCard)).toContain("已手动回复");
+  });
 });

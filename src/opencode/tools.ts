@@ -65,6 +65,8 @@ export async function registerFeishuTools(
         return jsonContent({
           styleProfile: runtime.memoryFiles.loadStyleProfile(),
           styleMarkdownPath: runtime.configStore.paths.stylePath,
+          personalMemory: runtime.memoryFiles.loadPersonalMemory(),
+          memoryMarkdownPath: runtime.configStore.paths.memoryPath,
           dailyDir: runtime.configStore.paths.dailyDir,
           projectsDir: runtime.configStore.paths.projectsDir,
           knowledgeSources: config.knowledgeSources,

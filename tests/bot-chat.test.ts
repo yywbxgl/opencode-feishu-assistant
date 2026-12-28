@@ -166,7 +166,8 @@ describe("Bidirectional Owner-Only BotChat (BotMessageRouter + BotChatService)",
             analysis: "已按要求调整为更委婉稳妥的措辞",
           });
         }
-        if (prompt.includes("DoIP")) {
+        const userLine = prompt.match(/用户消息：([^\n]+)/)?.[1] ?? "";
+        if (userLine.includes("DoIP")) {
           return schema.parse({
             action: "answer",
             reply: "根据 ALPHA 核心群记录，王工已定位 DoIP 超时根因是网关缓冲区未及时释放。",
@@ -400,6 +401,172 @@ describe("Bidirectional Owner-Only BotChat (BotMessageRouter + BotChatService)",
     });
     expect(errRes.ok).toBe(false);
     expect(botTexts.at(-1)).toBe("风格复盘失败：lark-cli failed: api(9499): too many request");
+
+    storage.close();
+  });
+
+  it("retains short-term Bot DM memory across turns and resumes original L2 session on quote-reply", async () => {
+    const home = makeTmpHome();
+    const configStore = new ConfigStore(home);
+    const storage = new AssistantStorage(configStore.paths.dbPath);
+
+    const botReplies: Array<{ messageId: string; text: string }> = [];
+    const mockLark = {
+      getSelfIdentity: vi.fn(async () => ({ openId: "ou_owner", name: "Me", botAvailable: true })),
+      isExternalChat: vi.fn(async () => false),
+      sendTextAsBot: vi.fn(async ({ text }: { text: string }) => {
+        const messageId = `om_bot_msg_${botReplies.length + 1}`;
+        botReplies.push({ messageId, text });
+        return { message_id: messageId };
+      }),
+      sendCardAsBot: vi.fn(async () => ({ message_id: "om_card_x" })),
+    } as unknown as LarkCliClient;
+
+    const observedPrompts: string[] = [];
+    const continueSession = vi.fn(async ({ sessionId }: { sessionId: string }) => ({ sessionId }));
+    let waitRound = 0;
+    const mockCognition: CognitiveRuntime = {
+      hasStatelessGeneration: () => true,
+      generateText: vi.fn(async () => ({ text: "{}" })),
+      generateStructured: vi.fn(async ({ prompt, schema }) => {
+        observedPrompts.push(prompt);
+        const userLine = prompt.match(/用户消息：([^\n]+)/)?.[1] ?? "";
+        if (userLine.includes("精简成一句话")) {
+          return schema.parse({
+            action: "answer",
+            reply: "一句话结论：网关缓冲区未释放导致 DoIP 超时。",
+          });
+        }
+        if (userLine.includes("DoIP")) {
+          return schema.parse({
+            action: "answer",
+            reply: "ALPHA 群记录显示 DoIP 超时是由网关缓冲区未及时释放引起的。",
+          });
+        }
+        return schema.parse({
+          action: "deep_research",
+          researchGoal: "定位网关缓冲区释放源码位置",
+        });
+      }),
+      classify: vi.fn(async () => ({ value: "answer" })),
+      sendPhonePush: vi.fn(async () => {}),
+      clearPhonePush: vi.fn(async () => {}),
+      createAndPrompt: vi.fn(async () => ({ sessionId: "ses_deep_resume_1" })),
+      continueSession,
+      waitForSessionResult: vi.fn(async () => {
+        waitRound += 1;
+        return {
+          text:
+            waitRound === 1
+              ? "已定位到 gateway_buf.cpp:142 缺少析构释放。"
+              : "已补充确认：只在异常断连分支漏释放，正常路径无问题。",
+        };
+      }),
+    };
+
+    const archive = new ArchiveService(storage, mockLark, configStore);
+    const inbox = new InboxService(storage, mockLark, configStore);
+    const dailyDigest = new DailyDigestService(storage, mockLark, configStore, archive);
+    const styleReview = new StyleReviewService(storage, mockLark, configStore);
+    const botChat = new BotChatService({
+      storage,
+      lark: mockLark,
+      configStore,
+      archive,
+      inbox,
+      dailyDigest,
+      styleReview,
+    });
+    botChat.attachRuntime({
+      getCognition: () => mockCognition,
+      jobRunner: {
+        runJob: async () => "ok",
+        getStatusSummary: async () => "ok",
+      },
+    });
+
+    // Turn 1: L1 answer recorded into short-term memory
+    await botChat.handleOwnerMessage({
+      eventId: "ev1",
+      messageId: "om_u1",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "查下 DoIP 超时原因",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+
+    // Turn 2: Follow-up question without repeating "DoIP" receives Turn 1 in prompt context!
+    await botChat.handleOwnerMessage({
+      eventId: "ev2",
+      messageId: "om_u2",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "帮我精简成一句话",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    expect(observedPrompts).toHaveLength(2);
+    expect(observedPrompts[1]).toContain("近期机器人私聊上下文");
+    expect(observedPrompts[1]).toContain("网关缓冲区未及时释放");
+    expect(botReplies.at(-1)?.text).toContain("一句话结论");
+
+    // Turn 3: Escalate to L2 deep research and wait for relayed conclusion message
+    await botChat.handleOwnerMessage({
+      eventId: "ev3",
+      messageId: "om_u3",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "帮我查源码里缓冲区释放的位置",
+      replyTo: null,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const conclusionMsg = botReplies.find((r) => r.text.includes("gateway_buf.cpp:142"));
+    expect(conclusionMsg).toBeDefined();
+
+    // Turn 4: Quote-reply to the L2 conclusion -> resumes exact session via continueSession (no new createAndPrompt)
+    const res4 = await botChat.handleOwnerMessage({
+      eventId: "ev4",
+      messageId: "om_u4",
+      chatId: "oc_bot",
+      chatType: "p2p",
+      senderId: "ou_owner",
+      senderType: "user",
+      messageType: "text",
+      content: "正常断连路径也有这个问题吗？",
+      replyTo: conclusionMsg!.messageId,
+      rootId: null,
+      threadId: null,
+      createTime: "",
+      raw: {},
+    });
+    expect(res4.ok).toBe(true);
+    expect(res4.sessionId).toBe("ses_deep_resume_1");
+    expect(continueSession).toHaveBeenCalledTimes(1);
+    expect(continueSession.mock.calls[0]?.[0].sessionId).toBe("ses_deep_resume_1");
+    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(botReplies.some((r) => r.text.includes("只在异常断连分支漏释放"))).toBe(true);
 
     storage.close();
   });

@@ -106,6 +106,14 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
       ],
       ["resolved_draft_rejected", buildResolvedDraftCard({ ...SAMPLE_DRAFT, status: "rejected" })],
       [
+        "resolved_draft_manual_replied",
+        buildResolvedDraftCard({
+          ...SAMPLE_DRAFT,
+          status: "rejected",
+          rejectReason: "manual_replied",
+        }),
+      ],
+      [
         "at_all_notice",
         buildAtAllNoticeCard({
           chatName: "Core",
@@ -165,6 +173,25 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
             value: "群内同时 @ 多人的例行提醒无需生成收到草稿",
             description: "新增 L0 忽略规则",
             evidence: "对应丢弃草稿 drf_2b3eeb80。",
+          },
+        ]),
+      ],
+      [
+        "style_proposal_with_memory_dreaming",
+        buildStyleProposalCard(SAMPLE_PROPOSAL, [
+          {
+            id: "chg_1",
+            type: "memory_person_upsert",
+            key: "王工",
+            value: "网关组接口人",
+            description: "补充协作人脉",
+          },
+          {
+            id: "chg_2",
+            type: "project_brief_prune_risk",
+            key: "ALPHA",
+            value: "网关缓冲泄漏",
+            description: "清理已修复的旧风险",
           },
         ]),
       ],

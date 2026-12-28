@@ -191,6 +191,7 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
 
   it("stops batch pruning once active DB usage drops below maxDbBytes", () => {
     const storage = makeStorage();
+    const emptyBytes = storage.getUsedDatabaseBytes();
     const nowMs = Date.parse("2026-12-26T00:00:00Z");
     const baseOldMs = Date.parse("2025-01-01T00:00:00Z");
     const payload = "x".repeat(1200);
@@ -217,7 +218,7 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     storage.upsertArchiveMessages(batch);
 
     const beforeBytes = storage.getUsedDatabaseBytes();
-    const targetBytes = Math.floor(beforeBytes * 0.7);
+    const targetBytes = Math.floor(emptyBytes + (beforeBytes - emptyBytes) * 0.5);
     const deleted = storage.pruneExpiredArchiveMessages(180, {
       maxDbBytes: targetBytes,
       nowMs,

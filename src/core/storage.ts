@@ -150,6 +150,16 @@ export interface ProjectBriefRow {
   updatedAt: string;
 }
 
+export interface BotChatTurnRecord {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  feishuMessageId: string | null;
+  sessionId: string | null;
+  createdAt: string;
+  createdAtMs: number;
+}
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS kv_state (
   key TEXT PRIMARY KEY,
@@ -305,6 +315,19 @@ CREATE TABLE IF NOT EXISTS job_runs (
   consecutive_errors INTEGER NOT NULL DEFAULT 0,
   run_count INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS bot_chat_turns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  feishu_message_id TEXT,
+  session_id TEXT,
+  created_at TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_chat_turns_time ON bot_chat_turns(created_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_chat_turns_msg ON bot_chat_turns(feishu_message_id);
 `;
 
 function rowToDraft(row: Record<string, unknown>): DraftRecord {
@@ -449,6 +472,13 @@ export class AssistantStorage {
       .prepare("SELECT 1 AS found FROM processed_messages WHERE message_id = ?")
       .get(messageId);
     return row !== undefined;
+  }
+
+  getProcessedMessageCreateTime(messageId: string): string | null {
+    const row = this.db
+      .prepare("SELECT create_time FROM processed_messages WHERE message_id = ?")
+      .get<{ create_time: string }>(messageId);
+    return row?.create_time ? String(row.create_time) : null;
   }
 
   markMessageProcessed(params: {
@@ -1111,6 +1141,114 @@ export class AssistantStorage {
       consecutiveErrors: Number(r.consecutive_errors ?? 0),
       runCount: Number(r.run_count ?? 0),
     }));
+  }
+
+  // -------------------------------------------------------------------------
+  // Bot DM Short-Term Conversation Memory & Session Linkage
+  // -------------------------------------------------------------------------
+
+  appendBotChatTurn(params: {
+    role: "user" | "assistant";
+    content: string;
+    feishuMessageId?: string | null;
+    sessionId?: string | null;
+    nowMs?: number;
+    maxRetainedTurns?: number;
+  }): BotChatTurnRecord {
+    const nowMs = params.nowMs ?? Date.now();
+    const createdAt = new Date(nowMs).toISOString();
+    const trimmed = params.content.trim().slice(0, 4000);
+    const maxRetained = Math.max(20, params.maxRetainedTurns ?? 100);
+
+    const res = this.db
+      .prepare(
+        `INSERT INTO bot_chat_turns
+         (role, content, feishu_message_id, session_id, created_at, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        params.role,
+        trimmed,
+        params.feishuMessageId?.trim() || null,
+        params.sessionId?.trim() || null,
+        createdAt,
+        nowMs,
+      );
+
+    // Keep table bounded without extra maintenance jobs
+    this.db
+      .prepare(
+        `DELETE FROM bot_chat_turns
+         WHERE id NOT IN (
+           SELECT id FROM bot_chat_turns ORDER BY id DESC LIMIT ?
+         )`,
+      )
+      .run(maxRetained);
+
+    return {
+      id: Number(res.lastInsertRowid),
+      role: params.role,
+      content: trimmed,
+      feishuMessageId: params.feishuMessageId?.trim() || null,
+      sessionId: params.sessionId?.trim() || null,
+      createdAt,
+      createdAtMs: nowMs,
+    };
+  }
+
+  listRecentBotChatTurns(opts?: {
+    limit?: number;
+    maxAgeMinutes?: number;
+    nowMs?: number;
+  }): BotChatTurnRecord[] {
+    const limit = Math.max(1, Math.min(50, opts?.limit ?? 8));
+    const maxAgeMinutes = opts?.maxAgeMinutes ?? 30;
+    const nowMs = opts?.nowMs ?? Date.now();
+    const cutoffMs = maxAgeMinutes > 0 ? nowMs - maxAgeMinutes * 60 * 1000 : 0;
+
+    const rows = this.db
+      .prepare(
+        `SELECT id, role, content, feishu_message_id, session_id, created_at, created_at_ms
+         FROM bot_chat_turns
+         WHERE created_at_ms >= ?
+         ORDER BY id DESC
+         LIMIT ?`,
+      )
+      .all<Record<string, unknown>>(cutoffMs, limit);
+
+    return rows.reverse().map((r) => ({
+      id: Number(r.id),
+      role: r.role === "assistant" ? "assistant" : "user",
+      content: String(r.content ?? ""),
+      feishuMessageId: r.feishu_message_id ? String(r.feishu_message_id) : null,
+      sessionId: r.session_id ? String(r.session_id) : null,
+      createdAt: String(r.created_at),
+      createdAtMs: Number(r.created_at_ms ?? 0),
+    }));
+  }
+
+  getBotChatTurnByMessageId(feishuMessageId: string): BotChatTurnRecord | null {
+    const cleanId = feishuMessageId.trim();
+    if (!cleanId) return null;
+    const r = this.db
+      .prepare(
+        `SELECT id, role, content, feishu_message_id, session_id, created_at, created_at_ms
+         FROM bot_chat_turns
+         WHERE feishu_message_id = ?
+         ORDER BY id DESC
+         LIMIT 1`,
+      )
+      .get<Record<string, unknown>>(cleanId);
+    if (!r) return null;
+    return {
+      id: Number(r.id),
+      role: r.role === "assistant" ? "assistant" : "user",
+      content: String(r.content ?? ""),
+      feishuMessageId: r.feishu_message_id ? String(r.feishu_message_id) : null,
+      sessionId: r.session_id ? String(r.session_id) : null,
+      createdAt: String(r.created_at),
+      createdAtMs: Number(r.created_at_ms ?? 0),
+    };
   }
 
   getSummaryStats(): SummaryStats {

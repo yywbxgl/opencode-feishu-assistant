@@ -869,6 +869,26 @@ export class LarkCliClient {
   }
 
   /**
+   * Update a previously sent bot interactive card message in-place by `message_id`
+   * (e.g. silently marking an outdated pending draft card as resolved without pushing new messages).
+   */
+  async updateCardMessage(params: {
+    messageId: string;
+    card: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    const payload = await this.runJson([
+      "api",
+      "PATCH",
+      `/open-apis/im/v1/messages/${encodeURIComponent(params.messageId)}`,
+      "--as",
+      "bot",
+      "--data",
+      JSON.stringify({ content: JSON.stringify(params.card) }),
+    ]);
+    return ((payload.data ?? payload) as Record<string, unknown>);
+  }
+
+  /**
    * Reply using the user's OWN personal account (`--as user`).
    * Physical isolation invariant: MUST ONLY be invoked by CardActionRouter after user clicks Approve.
    */

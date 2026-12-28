@@ -8,6 +8,7 @@ import {
   type ClassifyParams,
   type CognitiveRuntime,
   type PhonePushParams,
+  type SessionContinueParams,
   type SessionLaunchParams,
   type SessionLauncher,
   type StructuredGenerationParams,
@@ -267,6 +268,29 @@ export function createOpenCodeCognitiveRuntime(
         });
         throw err;
       }
+    },
+
+    async continueSession(params: SessionContinueParams): Promise<{ sessionId: string }> {
+      const title = params.title ?? `[飞书对话续接] ${params.sessionId}`;
+      monitor?.trackSession({
+        sessionId: params.sessionId,
+        taskType: params.taskType ?? "bot-chat",
+        title,
+      });
+      await ctx.session.prompt({
+        sessionID: params.sessionId,
+        text: params.text,
+      });
+      if (params.phonePush) {
+        await sendPhonePush({
+          id: `feishu-session:${params.sessionId}`,
+          sessionID: params.sessionId,
+          title: params.phonePush.title ?? title,
+          body: params.phonePush.body,
+          attention: params.phonePush.attention ?? false,
+        });
+      }
+      return { sessionId: params.sessionId };
     },
 
     async waitForSessionResult(

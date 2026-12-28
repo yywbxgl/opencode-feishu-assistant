@@ -213,11 +213,11 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       activeHours: config.modules.inbox.activeHours,
       timezone: config.timezone,
       enabled: config.modules.inbox.enabled,
-      handler: async () => {
+      handler: async (ctx) => {
         if (!this.cognitiveRuntime) {
           return { skipped: true, summary: "cognitive runtime not attached yet" };
         }
-        const res = await this.inbox.runPollCycle(this.cognitiveRuntime);
+        const res = await this.inbox.runPollCycle(this.cognitiveRuntime, { manual: ctx.manual });
         return { summary: res.summary };
       },
       onConsecutiveErrors: async (count, lastError) => {

@@ -5,11 +5,13 @@ import { registerFeishuCommands } from "./opencode/commands.js";
 import { createOpenCodeCognitiveRuntime } from "./opencode/launcher.js";
 import { registerFeishuTools } from "./opencode/tools.js";
 
-export type { AssistantConfig, StyleProfile } from "./config/schema.js";
+export type { AssistantConfig, PersonalMemory, StyleProfile } from "./config/schema.js";
 export {
   AssistantConfigSchema,
   createDefaultConfig,
+  createDefaultPersonalMemory,
   createDefaultStyleProfile,
+  PersonalMemorySchema,
   StyleProfileSchema,
 } from "./config/schema.js";
 export { ConfigStore, resolveAssistantPaths, resolveHomeDir } from "./config/store.js";
@@ -40,8 +42,10 @@ export { LarkCliClient, LarkCliError } from "./core/lark-client.js";
 export {
   MemoryFiles,
   parseDailyRecapMarkdown,
+  parsePersonalMemoryMarkdown,
   parseStyleMarkdown,
   renderDailyRecapBody,
+  renderPersonalMemoryMarkdown,
   renderStyleMarkdown,
   sanitizeProjectFileName,
   upsertDailyRecapMarkdown,
@@ -67,6 +71,8 @@ export {
 export { DailyDigestService } from "./modules/daily-digest/service.js";
 export {
   buildTriageSessionTitle,
+  conversationBatchKey,
+  groupDirectMessagesByConversation,
   hasSelfReplyAfter,
   isAtAllOnly,
   normalizeIncomingMessage,

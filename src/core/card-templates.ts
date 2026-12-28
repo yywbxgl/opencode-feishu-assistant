@@ -256,7 +256,8 @@ export function buildResolvedDraftCard(
   resultNote?: string,
 ): Record<string, unknown> {
   const isSent = draft.status === "sent";
-  const tagText = isSent ? "已发送" : "已丢弃";
+  const isManualReplied = !isSent && draft.rejectReason === "manual_replied";
+  const tagText = isSent ? "已发送" : isManualReplied ? "已手动回复" : "已丢弃";
   const template = isSent ? "green" : "grey";
   const { title, subtitle } = buildDraftHeaderMeta(draft);
   const replyBody = truncate(draft.replyText, 2000) || "(空回复)";
@@ -268,7 +269,9 @@ export function buildResolvedDraftCard(
     ? draft.userEdited
       ? "**已发送回复** <font color='grey'>（已人工微调）</font>"
       : "**已发送回复**"
-    : "**原拟定回复** <font color='grey'>（已丢弃，未对外发送）</font>";
+    : isManualReplied
+      ? "**原拟定回复** <font color='grey'>（你已在原会话手动回复，草稿已自动作废）</font>"
+      : "**原拟定回复** <font color='grey'>（已丢弃，未对外发送）</font>";
 
   elements.push({
     tag: "column_set",
@@ -298,7 +301,9 @@ export function buildResolvedDraftCard(
     ? sentTime
       ? `✓ 已回复（个人账号 · ${sentTime}）`
       : "✓ 已回复（个人账号）"
-    : "已丢弃草稿（未对外发送）";
+    : isManualReplied
+      ? "✓ 已在原会话手动回复（草稿自动作废）"
+      : "已丢弃草稿（未对外发送）";
 
   elements.push({
     tag: "button",
@@ -644,6 +649,10 @@ const STYLE_TYPE_LABELS: Record<string, string> = {
   l0_ignore_rule_add: "L0忽略规则",
   tone_update: "整体语气",
   max_reply_sentences_update: "最大句数",
+  memory_role_add: "长期记忆·角色",
+  memory_person_upsert: "长期记忆·人脉",
+  memory_ignore_add: "长期记忆·忽略",
+  project_brief_prune_risk: "项目记忆清理",
 };
 
 function formatStyleChangeTitlePlain(c: StyleProposalCardChange): string {
@@ -800,10 +809,20 @@ export function buildStyleProposalCard(
     }
   });
 
+  const hasMemoryOrBriefChanges = changes.some(
+    (c) => c.type.startsWith("memory_") || c.type === "project_brief_prune_risk",
+  );
+  const submitLabel = hasMemoryOrBriefChanges
+    ? "采纳已勾选项（写入 STYLE.md / MEMORY.md）"
+    : "采纳已勾选项（写入 STYLE.md）";
+  const cardTitle = hasMemoryOrBriefChanges
+    ? "风格与长期记忆进化提案"
+    : "个人回复风格进化提案";
+
   formElements.push({
     tag: "button",
     name: `style_apply__${proposal.proposalId}`,
-    text: { tag: "plain_text", content: "采纳已勾选项（写入 STYLE.md）" },
+    text: { tag: "plain_text", content: submitLabel },
     type: "primary_filled",
     width: "fill",
     form_action_type: "submit",
@@ -852,7 +871,7 @@ export function buildStyleProposalCard(
     config: baseCardConfig(`[风格进化提案] ${proposal.summary}`),
     header: {
       template: "purple",
-      title: { tag: "plain_text", content: "个人回复风格进化提案" },
+      title: { tag: "plain_text", content: cardTitle },
       subtitle: { tag: "plain_text", content: proposal.summary },
       text_tag_list: [
         {

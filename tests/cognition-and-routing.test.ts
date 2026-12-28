@@ -72,6 +72,7 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
       })),
       searchMessages: vi.fn(async ({ chatType }: { chatType?: string }) => {
         if (chatType !== "p2p") return [];
+        const oneMinAgo = new Date(Date.now() - 60_000).toISOString();
         return [
           {
             message_id: "om_ack",
@@ -80,7 +81,7 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
             chat_name: "Alice",
             sender: { id: "ou_alice", name: "Alice", sender_type: "user" },
             content: "好的收到，谢谢！",
-            create_time: new Date().toISOString(),
+            create_time: oneMinAgo,
           },
           {
             message_id: "om_quick",
@@ -89,7 +90,7 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
             chat_name: "Bob",
             sender: { id: "ou_bob", name: "Bob", sender_type: "user" },
             content: "明天下午两点开会方便吗？",
-            create_time: new Date().toISOString(),
+            create_time: oneMinAgo,
           },
           {
             message_id: "om_deep",
@@ -98,7 +99,7 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
             chat_name: "Charlie",
             sender: { id: "ou_charlie", name: "Charlie", sender_type: "user" },
             content: "DoIP 诊断报 0x78 超时，麻烦查下仓库源码原因",
-            create_time: new Date().toISOString(),
+            create_time: oneMinAgo,
           },
         ];
       }),

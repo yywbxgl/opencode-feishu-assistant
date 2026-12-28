@@ -110,4 +110,141 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(updatedStyle.maxReplySentences).toBe(4);
     expect(fs.existsSync(cfgStore.paths.configPath)).toBe(false);
   });
+
+  it("applies Weekly Dreaming proposals into MEMORY.md and prunes stale project brief risks only when checked", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-dreaming-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    // Seed a project brief with two risks (one stale to prune, one active to keep)
+    storage.upsertProjectBrief({
+      project: "ALPHA",
+      title: "ALPHA 诊断平台",
+      payloadJson: JSON.stringify({
+        summary: "车载诊断核心项目",
+        currentBaseline: "v2.3",
+        myFollowups: ["确认旧版本兼容窗口", "跟进压测结论"],
+        openRisksBlockers: [
+          { title: "网关缓冲泄漏", severity: "高", owner: "王工", detail: "已合入修复" },
+          { title: "产线刷写超时", severity: "中", owner: "赵工", detail: "持续观察" },
+        ],
+      }),
+      lastDigestMessageTime: "2026-12-27T10:00:00Z",
+    });
+
+    // Seed drafts: one manually replied (should NOT be counted as negative reject) + one real reject
+    const dManual = storage.createDraft({
+      messageId: "om_m1",
+      chatId: "oc_1",
+      chatType: "p2p",
+      chatName: "Alice",
+      senderId: "ou_a",
+      senderName: "Alice",
+      originalContent: "在吗",
+      messageAppLink: "",
+      analysis: "",
+      suggestedTasks: [],
+      replyText: "在的",
+      replyInThread: false,
+    });
+    storage.markDraftRejected(dManual.draftId, "manual_replied");
+
+    const dNoise = storage.createDraft({
+      messageId: "om_n1",
+      chatId: "oc_2",
+      chatType: "group",
+      chatName: "行政通知群",
+      senderId: "ou_hr",
+      senderName: "行政",
+      originalContent: "下午茶到了",
+      messageAppLink: "",
+      analysis: "",
+      suggestedTasks: [],
+      replyText: "好的谢谢",
+      replyInThread: false,
+    });
+    storage.markDraftRejected(dNoise.draftId, "noise");
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search")) {
+        return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{"message_id":"om_dream_card"}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const styleReview = new StyleReviewService(storage, lark, cfgStore);
+
+    // 1. Verify sample collection filters out manual_replied & collects project brief snapshots
+    const samples = await styleReview.collectStyleSamples({ days: 7, includeSamples: true });
+    expect(samples.stats.draftRejects).toBe(1);
+    expect(samples.draftFeedback?.rejects.map((r) => r.draftId)).toEqual([dNoise.draftId]);
+    expect(samples.projectBriefSnapshots?.[0]?.project).toBe("ALPHA");
+    expect(samples.projectBriefSnapshots?.[0]?.openRisks).toContain("网关缓冲泄漏");
+
+    // 2. Save & selectively apply Weekly Dreaming proposal
+    const { proposal } = await styleReview.saveAndPushProposal({
+      summary: "每周风格与长期记忆整理",
+      changes: [
+        {
+          id: "chg_1",
+          type: "memory_role_add",
+          value: "负责 ALPHA 诊断中间件与稳定性治理",
+          description: "补充个人职责背景",
+        },
+        {
+          id: "chg_2",
+          type: "memory_person_upsert",
+          key: "王工",
+          value: "网关组负责人，DoIP 联调对接人",
+          description: "补充关键协作人脉",
+        },
+        {
+          id: "chg_3",
+          type: "memory_ignore_add",
+          value: "行政通知群下午茶/接龙类消息",
+          description: "从高频丢弃草稿提炼噪音模式",
+        },
+        {
+          id: "chg_4",
+          type: "project_brief_prune_risk",
+          key: "ALPHA",
+          value: "网关缓冲泄漏",
+          description: "清理已合入修复的旧风险",
+        },
+      ],
+    });
+
+    // Uncheck chg_1 to verify selective human approval
+    const res = styleReview.applyProposal(proposal.proposalId, ["chg_2", "chg_3", "chg_4"]);
+    expect(res.appliedCount).toBe(3);
+    expect(res.skippedCount).toBe(1);
+
+    const mem = new MemoryFiles(cfgStore.paths).loadPersonalMemory();
+    expect(mem.roleAndFocus).toEqual([]);
+    expect(mem.people["王工"]).toBe("网关组负责人，DoIP 联调对接人");
+    expect(mem.ignorePatterns).toEqual(["行政通知群下午茶/接龙类消息"]);
+
+    const briefAfter = JSON.parse(storage.getProjectBrief("ALPHA")!.payloadJson);
+    expect(briefAfter.openRisksBlockers.map((r: { title: string }) => r.title)).toEqual([
+      "产线刷写超时",
+    ]);
+    const briefMd = fs.readFileSync(path.join(cfgStore.paths.projectsDir, "ALPHA.md"), "utf8");
+    expect(briefMd).not.toContain("网关缓冲泄漏");
+    expect(briefMd).toContain("产线刷写超时");
+  });
 });
