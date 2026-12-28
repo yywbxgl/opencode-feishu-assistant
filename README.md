@@ -106,7 +106,7 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
    /feishu-init
    ```
 
-> Only **Inbox Triage** is enabled by default — **Group Memory**, **Daily Digest**, and **Style Learning** are opt-in and can be toggled anytime via `/feishu-init`.
+> All four core modules (**Inbox Triage**, **Group Memory**, **Daily Digest**, and **Style Learning**, plus **Bot DM**) are enabled by default out of the box. You can review or disable any module anytime via `/feishu-init`.
 
 ---
 

@@ -71,7 +71,7 @@ export const FeedTagsArchiveSchema = z.object({
 export type FeedTagsArchiveConfig = z.infer<typeof FeedTagsArchiveSchema>;
 
 export const ArchiveModuleSchema = z.object({
-  enabled: z.boolean().default(false),
+  enabled: z.boolean().default(true),
   syncCron: z.string().min(1).default("*/15 * * * *"),
   timezone: z.string().min(1).default("Asia/Shanghai"),
   maxPagesPerChat: z.number().int().min(1).max(20).default(3),
@@ -110,7 +110,7 @@ export const PersonalRecapTrackSchema = z.object({
 });
 
 export const DailyDigestModuleSchema = z.object({
-  enabled: z.boolean().default(false),
+  enabled: z.boolean().default(true),
   cron: z.string().min(1).default("0 22 * * *"),
   timezone: z.string().min(1).default("Asia/Shanghai"),
   projectBrief: ProjectBriefTrackSchema.default(() => ProjectBriefTrackSchema.parse({})),
@@ -118,7 +118,7 @@ export const DailyDigestModuleSchema = z.object({
 });
 
 export const StyleReviewModuleSchema = z.object({
-  enabled: z.boolean().default(false),
+  enabled: z.boolean().default(true),
   cron: z.string().min(1).default("0 14 * * 5"),
   timezone: z.string().min(1).default("Asia/Shanghai"),
   lookbackDays: z.number().int().min(1).max(90).default(7),

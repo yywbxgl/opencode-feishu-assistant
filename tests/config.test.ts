@@ -13,16 +13,18 @@ describe("Config schema & ConfigStore", () => {
     }
   });
 
-  it("provides sensible defaults: open triage permissions & split daily digest", () => {
+  it("provides sensible defaults: all four core modules enabled, open triage permissions & split daily digest", () => {
     const cfg = createDefaultConfig();
     expect(cfg.version).toBe(2);
     expect(cfg.modules.inbox.enabled).toBe(true);
-    expect(cfg.modules.archive.enabled).toBe(false);
+    expect(cfg.modules.archive.enabled).toBe(true);
     expect(cfg.modules.archive.retentionDays).toBe(180);
     expect(cfg.modules.archive.maxDbSizeMb).toBe(400);
-    expect(cfg.modules.dailyDigest.enabled).toBe(false);
+    expect(cfg.modules.dailyDigest.enabled).toBe(true);
     expect(cfg.modules.dailyDigest.projectBrief.pushEveningCard).toBe(true);
     expect(cfg.modules.dailyDigest.personalRecap.pushMarkdownMessage).toBe(true);
+    expect(cfg.modules.styleReview.enabled).toBe(true);
+    expect(cfg.modules.botChat.enabled).toBe(true);
     expect(cfg.security.permissions.mode).toBe("open");
     expect(cfg.security.promptInjectionGuard).toBe(true);
   });
@@ -36,7 +38,7 @@ describe("Config schema & ConfigStore", () => {
 
     const updated = store.update((cfg) => {
       cfg.styleProfile.ownerName = "Test User";
-      cfg.modules.archive.enabled = true;
+      cfg.modules.archive.enabled = false;
       cfg.security.permissions.mode = "readonly";
     });
 
@@ -45,7 +47,7 @@ describe("Config schema & ConfigStore", () => {
 
     const reloaded = store.load();
     expect(reloaded.styleProfile.ownerName).toBe("Test User");
-    expect(reloaded.modules.archive.enabled).toBe(true);
+    expect(reloaded.modules.archive.enabled).toBe(false);
     expect(reloaded.security.permissions.mode).toBe("readonly");
   });
 });
