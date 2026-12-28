@@ -139,6 +139,10 @@ npm install
 npm run typecheck
 npm test
 npm run build
+
+# 可选：真实环境端到端冒烟测试（隔离临时目录，默认只读，绝不外发第三方会话）：
+npm run smoke
+npm run smoke -- --send-cards --listen-events 30
 ```
 
 ---

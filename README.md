@@ -139,6 +139,10 @@ npm install
 npm run typecheck
 npm test
 npm run build
+
+# Optional real-environment E2E smoke test (isolated temp directory, read-only by default):
+npm run smoke
+npm run smoke -- --send-cards --listen-events 30
 ```
 
 ---
