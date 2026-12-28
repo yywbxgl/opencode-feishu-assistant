@@ -206,4 +206,99 @@ describe("extractLastAssistantText & waitForSessionResult (OpenCode V2 SessionMe
     });
     expect(relayed.text).toBe("第二轮结论：仅异常断连分支受影响。");
   });
+
+  it("handles generateText, generateStructured repair, classify fallback, phone push gating, and waitForSessionResult timeout/rejection safely", async () => {
+    const pushSend = vi.fn(async () => {});
+    const pushClear = vi.fn(async () => {});
+    let textAttempt = 0;
+    const decisionsFn = vi.fn(async () => {
+      throw new Error("decisions endpoint unavailable");
+    });
+    const textFn = vi.fn(async ({ prompt }: { prompt: string }) => {
+      if (prompt.includes("Allowed choices:")) {
+        return { text: '{"value":"deep_research","reason":"需查代码"}' };
+      }
+      textAttempt += 1;
+      if (textAttempt === 1) return { text: "not json" };
+      return { text: '{"ok":true}' };
+    });
+
+    const cfg = createDefaultConfig();
+    cfg.runtime.mobilePush = false;
+
+    const ctx = {
+      location: { directory: "/mock/repo" },
+      session: {
+        create: vi.fn(async () => {
+          throw new Error("session create failed");
+        }),
+        prompt: vi.fn(),
+        wait: vi.fn(
+          () =>
+            new Promise<void>((_resolve, reject) => {
+              setTimeout(() => reject(new Error("late failure after timeout")), 30);
+            }),
+        ),
+        context: vi.fn(async () => []),
+      },
+      experimental: {
+        generate: {
+          text: textFn,
+          decisions: decisionsFn,
+        },
+        push: {
+          send: pushSend,
+          clear: pushClear,
+        },
+      },
+    } as unknown as Plugin.Context;
+
+    const reportLaunchFailure = vi.fn(async () => {});
+    const runtime = createOpenCodeCognitiveRuntime(ctx, {
+      getConfig: () => cfg,
+      monitor: { trackSession: vi.fn(), reportLaunchFailure } as never,
+    });
+
+    // 1. generateStructured repairs once on malformed first response
+    const { z } = await import("zod");
+    const structured = await runtime.generateStructured({
+      prompt: "Return ok",
+      schema: z.object({ ok: z.boolean() }),
+    });
+    expect(structured).toEqual({ ok: true });
+
+    // 2. classify falls back cleanly from decisions API failure to structured text
+    const classified = await runtime.classify({
+      input: "查下仓库源码",
+      instructions: "Choose route",
+      model: "github-copilot/gpt-5",
+      choices: [
+        { value: "answer", description: "direct" },
+        { value: "deep_research", description: "code" },
+      ],
+    });
+    expect(classified.value).toBe("deep_research");
+    expect(decisionsFn).toHaveBeenCalledTimes(1);
+
+    // 3. sendPhonePush respects runtime.mobilePush=false; clearPhonePush forwards IDs
+    await runtime.sendPhonePush({ id: "p1", sessionID: "s1", body: "hi" });
+    expect(pushSend).not.toHaveBeenCalled();
+    await runtime.clearPhonePush(["p1"]);
+    expect(pushClear).toHaveBeenCalledWith(["p1"]);
+
+    // 4. createAndPrompt failure reports to monitor and rethrows
+    await expect(
+      runtime.createAndPrompt({
+        title: "Test fail",
+        agent: "feishu-assistant",
+        promptBuilder: () => "hi",
+      }),
+    ).rejects.toThrow(/session create failed/);
+    expect(reportLaunchFailure).toHaveBeenCalledTimes(1);
+
+    // 5. waitForSessionResult returns { text: null } on timeout and swallows late rejection
+    const timedOut = await runtime.waitForSessionResult!("ses_slow", { timeoutMs: 10 });
+    expect(timedOut).toEqual({ text: null });
+    await new Promise((r) => setTimeout(r, 50));
+  });
 });

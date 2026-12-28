@@ -322,6 +322,28 @@ describe("Agents permissions, model parser & Card 2.0 strict validation", () => 
     expect(JSON.stringify(statusBtn)).toContain("采纳 1/2 项");
   });
 
+  it("truncates oversized analysis and style evidence so Card 2.0 payloads stay well under Feishu 30KB limit", () => {
+    const hugeDraftCard = buildPendingApprovalCard({
+      ...SAMPLE_DRAFT,
+      analysis: "超长分析内容。".repeat(3000),
+      suggestedTasks: Array.from({ length: 20 }, (_, i) => `任务 ${i}: ${"细".repeat(400)}`),
+    });
+    expect(validateFeishuCard20(hugeDraftCard)).toEqual([]);
+
+    const hugeStyleCard = buildStyleProposalCard(
+      SAMPLE_PROPOSAL,
+      Array.from({ length: 6 }, (_, i) => ({
+        id: `chg_${i + 1}`,
+        type: "glossary_upsert",
+        key: `TERM_${i + 1}`,
+        value: "定义说明",
+        description: "补充术语",
+        evidence: "完整历史上下文依据。".repeat(800),
+      })),
+    );
+    expect(validateFeishuCard20(hugeStyleCard)).toEqual([]);
+  });
+
   it("rejects malformed Card 2.0 structures (column_set.elements & behaviors on form submit button)", () => {
     const bad = {
       schema: "2.0",

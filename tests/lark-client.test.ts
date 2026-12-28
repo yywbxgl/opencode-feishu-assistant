@@ -207,4 +207,22 @@ describe("LarkCliClient", () => {
       fs.rmSync(res.workspaceDir, { recursive: true, force: true });
     }
   });
+
+  it("formats numeric epoch strings in toLarkIso and forwards --profile on runJson", async () => {
+    const { toLarkIso } = await import("../src/core/lark-client.js");
+    expect(toLarkIso("1735200000000")).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(toLarkIso("1735200000")).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+
+    const observedArgs: string[][] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      observedArgs.push(args);
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+    const client = new LarkCliClient(
+      { cliPath: "/bin/echo", defaultProfile: "corp" },
+      { runner },
+    );
+    await client.runJson(["auth", "status"]);
+    expect(observedArgs[0]?.slice(0, 2)).toEqual(["--profile", "corp"]);
+  });
 });

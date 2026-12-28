@@ -138,9 +138,13 @@ async function main() {
     ArchiveService,
     AssistantStorage,
     BotMessageRouter,
+    buildAtAllNoticeCard,
     buildPendingApprovalCard,
     buildPersonalRecapCard,
+    buildProjectEveningBriefCard,
     buildResolvedDraftCard,
+    buildResolvedStyleProposalCard,
+    buildStyleProposalCard,
     CardActionRouter,
     collectPersonalDayEvidence,
     ConfigStore,
@@ -150,6 +154,45 @@ async function main() {
     StyleReviewService,
     validateFeishuCard20,
   } = pkg;
+
+  function assertValidCard20(label, card) {
+    const errors = validateFeishuCard20(card);
+    if (errors.length > 0) {
+      throw new Error(`${label} failed Card 2.0 validation: ${errors.join("; ")}`);
+    }
+  }
+
+  function makeSmokeDraftRecord(overrides = {}) {
+    const now = new Date().toISOString();
+    return {
+      draftId: `drf_smoke_${Date.now().toString(36)}`,
+      messageId: "om_smoke_orig",
+      chatId: "oc_smoke_chat",
+      chatType: "p2p",
+      chatName: "Smoke Test",
+      senderId: "ou_smoke_sender",
+      senderName: "Smoke Harness",
+      originalContent: `[Smoke Test ${now}] 这是一条端到端冒烟测试草稿，点击按钮仅用于验证回调，不会向任何外部会话发消息。`,
+      messageAppLink: "",
+      analysis: "本地冒烟测试：校验 Card 2.0 结构验证、飞书渲染及回调交互。",
+      suggestedTasks: ["验证卡片渲染与按钮交互"],
+      replyText: "[Smoke Test Dry-Run] 收到，这是一条演练草稿。",
+      initialReplyText: "[Smoke Test Dry-Run] 收到，这是一条演练草稿。",
+      userEdited: false,
+      rejectReason: "",
+      replyInThread: false,
+      status: "pending",
+      notifiedViaBot: false,
+      botNotifyMessageId: null,
+      sentMessageId: null,
+      analysisSessionId: "ses_smoke",
+      isExternal: false,
+      createdAt: now,
+      updatedAt: now,
+      sentAt: null,
+      ...overrides,
+    };
+  }
 
   const tmpHome = createTempSmokeDir();
   const results = [];
@@ -169,7 +212,7 @@ async function main() {
   try {
     const configStore = new ConfigStore(tmpHome);
     configStore.update((cfg) => {
-      if (opts.profile) cfg.lark.profile = opts.profile;
+      if (opts.profile) cfg.lark.defaultProfile = opts.profile;
       if (opts.cliPath) cfg.lark.cliPath = opts.cliPath;
       cfg.modules.archive.enabled = true;
       cfg.modules.inbox.enabled = true;
@@ -224,9 +267,8 @@ async function main() {
       const excludeChatIds = uniqueChatIds.slice(opts.maxChats);
       configStore.update((cfg) => {
         cfg.modules.archive.excludeChatIds = excludeChatIds;
-        cfg.modules.archive.initialLookbackDays = 3;
       });
-      const syncRes = await archive.syncWatchedChats({ pruneExpired: false });
+      const syncRes = await archive.syncWatchedChats({ maxPagesPerChat: 1, pruneExpired: false });
       const sampleHits = archive.searchProjectChat({ limit: 5 });
       const keyword =
         sampleHits[0]?.content
@@ -241,12 +283,16 @@ async function main() {
       };
     });
 
-    // 4. Read-only Inbox Poll (advanceCursor: false)
+    // 4. Read-only Inbox Poll (advanceCursor=false, markSkipped=false)
     await runStep(results, "4. Inbox read-only poll (advanceCursor=false)", async () => {
-      const poll = await inbox.pollInbox({ advanceCursor: false, maxMessages: 5 });
+      const poll = await inbox.pollInbox({
+        advanceCursor: false,
+        markSkipped: false,
+        maxMessages: 5,
+      });
       return {
         status: "PASS",
-        detail: `direct=${poll.directMessages.length}, atAll=${poll.atAllMessages.length}, deferred=${poll.deferredMessages.length}, skipped=${JSON.stringify(poll.skippedCounts)}`,
+        detail: `direct=${poll.directMessages.length}, atAll=${poll.atAllMessages.length}, deferred=${poll.deferredCount}, skipped=${JSON.stringify(poll.skippedCounts)}`,
       };
     });
 
@@ -257,44 +303,105 @@ async function main() {
         timezone: config.timezone,
       });
       return {
-        status: "PASS",
-        detail: `date=${evidence.dateLabel}, sentMessages=${evidence.sentMessages.length}, attendedMeetings=${evidence.meetings.length}`,
+        status: evidence.warnings.length === 0 ? "PASS" : "WARN",
+        detail: `date=${evidence.dateLabel}, sentMessages=${evidence.sentMessages.length}, contexts=${evidence.conversationContexts.length}, attendedMeetings=${evidence.meetings.length}, warnings=${evidence.warnings.length}`,
       };
     });
 
-    // 6. Style Sample Collection
-    await runStep(results, "6. Weekly style sample read-only collection", async () => {
+    // 6. Style Sample Collection & Local Memory / Card 2.0 Schema Self-Check
+    await runStep(results, "6. Weekly style samples, Markdown memory & Card 2.0 schema check", async () => {
       const samples = await styleReview.collectStyleSamples({
         days: 7,
         pageLimit: 1,
-        includeSamples: false,
+        includeSamples: true,
       });
+
+      // Verify STYLE.md & daily Markdown round-trip inside isolated temp workspace
+      const styleProfile = memoryFiles.loadStyleProfile();
+      memoryFiles.saveStyleProfile(styleProfile);
+      const dailyTest = memoryFiles.upsertDailyRecap({
+        dateLabel: opts.dateLabel || new Date().toISOString().slice(0, 10),
+        workItems: ["[Smoke Check] 校验本地 Markdown 归档写入"],
+        communicationItems: [],
+      });
+
+      // Validate all built-in Card 2.0 templates locally (including oversized field truncation)
+      const checkDraft = makeSmokeDraftRecord({ analysis: "A".repeat(4000) });
+      assertValidCard20("PendingApprovalCard", buildPendingApprovalCard(checkDraft));
+      assertValidCard20(
+        "ResolvedDraftCard",
+        buildResolvedDraftCard({ ...checkDraft, status: "sent", sentAt: new Date().toISOString() }),
+      );
+      assertValidCard20(
+        "AtAllNoticeCard",
+        buildAtAllNoticeCard({
+          chatName: "Smoke Group",
+          senderName: "Owner",
+          createTime: new Date().toISOString(),
+          content: "@所有人 冒烟校验",
+        }),
+      );
+      assertValidCard20(
+        "ProjectEveningBriefCard",
+        buildProjectEveningBriefCard({
+          dateLabel: "2026-12-28",
+          projectUpdates: [{ project: "SMOKE", summary: "校验通过" }],
+        }),
+      );
+      assertValidCard20(
+        "PersonalRecapCard",
+        buildPersonalRecapCard({
+          dateLabel: "2026-12-28",
+          workItems: ["校验卡片结构"],
+          communicationItems: [],
+        }),
+      );
+      const checkProposal = {
+        proposalId: "stp_smoke_check",
+        status: "pending",
+        summary: "冒烟风格提案校验",
+        changesJson: "[]",
+        statsJson: "{}",
+        botNotifyMessageId: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        resolvedAt: null,
+      };
+      const checkChanges = [
+        {
+          id: "chg_1",
+          type: "glossary_upsert",
+          key: "SMOKE",
+          value: "端到端冒烟验证",
+          description: "验证表单 checker 与证据面板",
+          evidence: "E".repeat(2000),
+        },
+      ];
+      assertValidCard20("StyleProposalCard", buildStyleProposalCard(checkProposal, checkChanges));
+      assertValidCard20(
+        "ResolvedStyleProposalCard",
+        buildResolvedStyleProposalCard({ ...checkProposal, status: "applied" }, { changes: checkChanges, appliedIds: ["chg_1"] }),
+      );
+
       return {
         status: "PASS",
-        detail: `effectiveMessages=${samples.stats.effectiveMessages}, candidateTerms=${samples.candidateGlossaryTerms.length}`,
+        detail: `effectiveMessages=${samples.stats.effectiveMessages}, candidateTerms=${samples.candidateTerms?.length ?? 0}, dailyAction=${dailyTest.action}, cardsValidated=7`,
       };
     });
 
     // 7. Optional: Push labeled smoke-test Card 2.0 messages to OWNER's own Bot DM
-    let smokeDraftId = null;
+    let smokeDraft = null;
+    let smokeProposal = null;
+    let smokeChanges = [];
     if (opts.sendCards) {
-      await runStep(results, "7. Push owner-only smoke Card 2.0 (Draft + Recap)", async () => {
+      await runStep(results, "7. Push owner-only smoke Card 2.0 (Draft + Recap + Style)", async () => {
         if (!identity.botAvailable) {
           return { status: "WARN", detail: "bot identity unavailable; skipped card push" };
         }
         const stamp = new Date().toISOString();
-        smokeDraftId = `drf_smoke_${Date.now().toString(36)}`;
-        const draftCard = buildPendingApprovalCard({
-          draftId: smokeDraftId,
-          chatType: "p2p",
-          chatName: "Smoke Test",
-          senderName: "Smoke Harness",
-          originalContent: `[Smoke Test ${stamp}] 这是一条端到端冒烟测试草稿，点击按钮仅用于验证回调，不会向任何外部会话发消息。`,
-          analysis: "本地冒烟测试：校验 Card 2.0 结构验证、飞书渲染及回调交互。",
-          replyText: "[Smoke Test Dry-Run] 收到，这是一条演练草稿。",
-          isExternal: false,
-        });
-        validateFeishuCard20(draftCard);
+        smokeDraft = makeSmokeDraftRecord();
+        const draftCard = buildPendingApprovalCard(smokeDraft);
+        assertValidCard20("SmokeDraftCard", draftCard);
         const sentDraft = await lark.sendCardAsBot({
           userId: identity.openId,
           card: draftCard,
@@ -306,16 +413,45 @@ async function main() {
           workItems: [`[Smoke Test ${stamp}] 完成 opencode-feishu-assistant 端到端冒烟校验`],
           communicationItems: ["仅向本人 Bot 私聊推送演练卡片，无任何外部发送"],
         });
-        validateFeishuCard20(recapCard);
+        assertValidCard20("SmokeRecapCard", recapCard);
         const sentRecap = await lark.sendCardAsBot({
           userId: identity.openId,
           card: recapCard,
           notifyOnError: false,
         });
 
+        smokeChanges = [
+          {
+            id: "chg_smoke_1",
+            type: "glossary_upsert",
+            key: "SMOKE",
+            value: "端到端冒烟演练（不会写入真实 STYLE.md）",
+            description: "用于验证风格提案卡片勾选与回调刷新",
+            evidence: `Smoke run at ${stamp}`,
+          },
+        ];
+        smokeProposal = {
+          proposalId: `stp_smoke_${Date.now().toString(36)}`,
+          status: "pending",
+          summary: "[Smoke Test] 风格卡片表单交互演练",
+          changesJson: JSON.stringify(smokeChanges),
+          statsJson: "{}",
+          botNotifyMessageId: null,
+          createdAt: stamp,
+          updatedAt: stamp,
+          resolvedAt: null,
+        };
+        const styleCard = buildStyleProposalCard(smokeProposal, smokeChanges);
+        assertValidCard20("SmokeStyleCard", styleCard);
+        const sentStyle = await lark.sendCardAsBot({
+          userId: identity.openId,
+          card: styleCard,
+          notifyOnError: false,
+        });
+
         return {
           status: "PASS",
-          detail: `draftCardMsg=${String(sentDraft.message_id ?? "ok")}, recapCardMsg=${String(sentRecap.message_id ?? "ok")}`,
+          detail: `draftMsg=${String(sentDraft.message_id ?? "ok")}, recapMsg=${String(sentRecap.message_id ?? "ok")}, styleMsg=${String(sentStyle.message_id ?? "ok")}`,
         };
       });
     }
@@ -333,29 +469,62 @@ async function main() {
           let botMessagesReceived = 0;
 
           cardRouter = new CardActionRouter(storage, lark, { selfOpenId: identity.openId });
-          const dryRunHandler = async (ev) => {
+          const dryRunDraftHandler = async (ev) => {
             cardEventsReceived += 1;
             const action = String(ev.actionValue.action ?? ev.actionName ?? "unknown");
             console.log(`\n   ↳ [card.action.trigger] received eventId=${ev.eventId} action=${action} (DRY-RUN, zero external send)`);
+            const resolvedDraft = makeSmokeDraftRecord({
+              ...(smokeDraft ?? {}),
+              status: "rejected",
+              replyText: String(ev.formValue.reply_text ?? smokeDraft?.replyText ?? "[Smoke Test Dry-Run]"),
+            });
             return {
               ok: true,
               action: `${action}:dry-run`,
-              updatedCard: buildResolvedDraftCard({
-                status: "rejected",
-                chatType: "p2p",
-                chatName: "Smoke Test",
-                senderName: "Smoke Harness",
-                originalContent: "端到端冒烟测试草稿",
-                analysis: "已成功收到真实飞书 Card 2.0 回调（Dry-Run 模式，未执行任何外部发送）。",
-                replyText: String(ev.formValue.reply_text ?? "[Smoke Test Dry-Run]"),
-                detailNote: `✅ 冒烟回调已收到（action=${action}，Dry-Run 拦截未外发）`,
+              updatedCard: buildResolvedDraftCard(
+                resolvedDraft,
+                `✅ 冒烟回调已收到（action=${action}，Dry-Run 拦截未外发）`,
+              ),
+            };
+          };
+          const dryRunStyleHandler = async (ev) => {
+            cardEventsReceived += 1;
+            const action = String(ev.actionValue.action ?? ev.actionName ?? "unknown");
+            console.log(`\n   ↳ [card.action.trigger] received style callback eventId=${ev.eventId} action=${action} (DRY-RUN, no STYLE.md write)`);
+            const checkedIds = Object.entries(ev.formValue)
+              .filter(([, v]) => v === true || v === "true")
+              .map(([k]) => k);
+            const resolvedProposal = {
+              ...(smokeProposal ?? {
+                proposalId: "stp_smoke",
+                summary: "[Smoke Test] 风格卡片表单交互演练",
+                changesJson: JSON.stringify(smokeChanges),
+                statsJson: "{}",
+                botNotifyMessageId: null,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              }),
+              status: checkedIds.length > 0 && !action.includes("reject") ? "applied" : "rejected",
+              resolvedAt: new Date().toISOString(),
+            };
+            return {
+              ok: true,
+              action: `${action}:dry-run`,
+              updatedCard: buildResolvedStyleProposalCard(resolvedProposal, {
+                changes: smokeChanges,
+                appliedIds: action.includes("reject") ? [] : checkedIds,
+                note: `✅ 冒烟风格回调已收到（Dry-Run，未写入真实 STYLE.md）`,
               }),
             };
           };
-          cardRouter.registerAction("draft:send", dryRunHandler);
-          cardRouter.registerAction("send", dryRunHandler);
-          cardRouter.registerAction("draft:reject", dryRunHandler);
-          cardRouter.registerAction("reject", dryRunHandler);
+          cardRouter.registerAction("draft:send", dryRunDraftHandler);
+          cardRouter.registerAction("send", dryRunDraftHandler);
+          cardRouter.registerAction("draft:reject", dryRunDraftHandler);
+          cardRouter.registerAction("reject", dryRunDraftHandler);
+          cardRouter.registerAction("style:apply", dryRunStyleHandler);
+          cardRouter.registerAction("style_apply", dryRunStyleHandler);
+          cardRouter.registerAction("style:reject", dryRunStyleHandler);
+          cardRouter.registerAction("style_reject", dryRunStyleHandler);
 
           botRouter = new BotMessageRouter(storage, lark, { selfOpenId: identity.openId });
           botRouter.setHandler(async (ev) => {
@@ -373,8 +542,8 @@ async function main() {
 
           console.log("");
           console.log(`   Listening for ${opts.listenEventsSeconds}s...`);
-          if (smokeDraftId) {
-            console.log("   • Try clicking any button on the smoke card in Feishu (dry-run, safe).");
+          if (smokeDraft) {
+            console.log("   • Try clicking buttons on the smoke Draft / Style cards in Feishu (dry-run, safe).");
           }
           console.log("   • Try sending a message (e.g. 'ping') to your Feishu Bot DM.");
           console.log("   • Press Ctrl+C anytime to finish early.");
@@ -389,13 +558,14 @@ async function main() {
             process.on("SIGINT", onSigInt);
           });
 
+          const cardRunning = cardRouter.isRunning();
           const botStatus = botRouter.getStatus();
           cardRouter.stop();
           botRouter.stop();
 
-          const detail = `cardEvents=${cardEventsReceived}, botDMs=${botMessagesReceived}, botUnavailableReason=${botStatus.unavailableReason ?? "none"}`;
+          const detail = `cardRunning=${cardRunning}, cardEvents=${cardEventsReceived}, botDMs=${botMessagesReceived}, botUnavailableReason=${botStatus.unavailableReason ?? "none"}`;
           return {
-            status: botStatus.unavailableReason ? "WARN" : "PASS",
+            status: !cardRunning || botStatus.unavailableReason ? "WARN" : "PASS",
             detail,
           };
         },

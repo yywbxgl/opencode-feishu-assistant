@@ -337,4 +337,58 @@ describe("Long-lived NDJSON Event Stream Consumers (CardActionRouter & BotMessag
     await vi.advanceTimersByTimeAsync(120_000);
     expect(spawned).toHaveLength(2);
   });
+
+  it("handles spawn error events without crashing, keeps start() idempotent, and ignores benign p2p_msg debug stderr", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const storage = new AssistantStorage(":memory:");
+    stores.push(storage);
+
+    const cardProcs: MockChildProcess[] = [];
+    const botProcs: MockChildProcess[] = [];
+    const notifyOwnerError = vi.fn(async (_p: Record<string, unknown>) => true);
+
+    const mockLark = {
+      spawnCardEventConsumer: vi.fn(() => {
+        const p = createMockChildProcess();
+        cardProcs.push(p);
+        return p as unknown as ChildProcessWithoutNullStreams;
+      }),
+      spawnBotMessageEventConsumer: vi.fn(() => {
+        const p = createMockChildProcess();
+        botProcs.push(p);
+        return p as unknown as ChildProcessWithoutNullStreams;
+      }),
+      notifyOwnerError,
+    } as unknown as LarkCliClient;
+
+    const cardRouter = new CardActionRouter(storage, mockLark, { selfOpenId: "ou_owner" });
+    const botRouter = new BotMessageRouter(storage, mockLark, { selfOpenId: "ou_owner" });
+    cleanups.push(() => cardRouter.stop());
+    cleanups.push(() => botRouter.stop());
+
+    // Double start() MUST be idempotent (only 1 child spawned per router)
+    await cardRouter.start();
+    await cardRouter.start();
+    expect(cardProcs).toHaveLength(1);
+    expect(cardRouter.isRunning()).toBe(true);
+
+    await botRouter.start();
+    await botRouter.start();
+    expect(botProcs).toHaveLength(1);
+
+    // Subprocess 'error' event must NOT crash host process and alerts owner
+    cardProcs[0]!.emit("error", new Error("spawn ENOENT"));
+    botProcs[0]!.emit("error", new Error("spawn EACCES"));
+    await flushAsync();
+    expect(notifyOwnerError).toHaveBeenCalledTimes(2);
+
+    // Benign diagnostic stderr containing "p2p_msg" MUST NOT permanently kill BotMessageRouter reconnects
+    botProcs[0]!.stderr.write("debug: subscribed topic im:message.p2p_msg ok\n");
+    await flushAsync();
+    botProcs[0]!.emitClose(1);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(botProcs).toHaveLength(2);
+    expect(botRouter.getStatus().unavailableReason).toBeNull();
+  });
 });

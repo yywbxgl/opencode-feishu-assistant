@@ -88,4 +88,74 @@ describe("RuntimeCoordinator (cross-location singleton)", () => {
     expect(runtime.getCognitiveRuntime()).toBeNull();
     release();
   });
+
+  it("retries deferred event router startup until ready and dynamically toggles botRouter on applyConfigChanges", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-coord-retry-"));
+      tempDirs.push(dir);
+      const { runtime, release } = acquireSharedRuntime(dir);
+      try {
+        let cardAttempts = 0;
+        let cardActive = false;
+        let botActive = false;
+
+        vi.spyOn(runtime.cardRouter, "isRunning").mockImplementation(() => cardActive);
+        vi.spyOn(runtime.cardRouter, "start").mockImplementation(async () => {
+          cardAttempts += 1;
+          if (cardAttempts === 1) {
+            throw new Error("lark-cli network not ready yet");
+          }
+          cardActive = true;
+        });
+        vi.spyOn(runtime.cardRouter, "stop").mockImplementation(() => {
+          cardActive = false;
+        });
+
+        vi.spyOn(runtime.botRouter, "getStatus").mockImplementation(() => ({
+          running: botActive,
+          unavailableReason: null,
+          reconnectAttempt: 0,
+        }));
+        const botStartSpy = vi.spyOn(runtime.botRouter, "start").mockImplementation(async () => {
+          botActive = true;
+        });
+        const botStopSpy = vi.spyOn(runtime.botRouter, "stop").mockImplementation(() => {
+          botActive = false;
+        });
+
+        // Initial leader start: cardRouter fails once -> schedules retry
+        const started = await runtime.startBackgroundIfLeader();
+        expect(started).toBe(true);
+        expect(cardAttempts).toBe(1);
+        expect(cardActive).toBe(false);
+        expect(botActive).toBe(true);
+
+        // Advance timer 15s -> deferred retry succeeds automatically!
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(cardAttempts).toBe(2);
+        expect(cardActive).toBe(true);
+
+        // Dynamically disable botChat -> applyConfigChanges stops botRouter immediately
+        runtime.configStore.update((cfg) => {
+          cfg.modules.botChat.enabled = false;
+        });
+        await runtime.applyConfigChanges();
+        expect(botStopSpy).toHaveBeenCalledTimes(1);
+        expect(botActive).toBe(false);
+
+        // Re-enable botChat -> applyConfigChanges starts botRouter back up
+        runtime.configStore.update((cfg) => {
+          cfg.modules.botChat.enabled = true;
+        });
+        await runtime.applyConfigChanges();
+        expect(botStartSpy).toHaveBeenCalledTimes(2);
+        expect(botActive).toBe(true);
+      } finally {
+        release();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

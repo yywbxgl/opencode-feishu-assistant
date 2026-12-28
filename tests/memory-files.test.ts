@@ -161,4 +161,18 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
     });
     expect(skipped.action).toBe("skipped_empty");
   });
+
+  it("preserves legitimate STYLE.md glossary/contact entries containing '暂无' during round-trip", () => {
+    const home = makeTmpHome();
+    const paths = resolveAssistantPaths(home);
+    const mem = new MemoryFiles(paths);
+    const profile = mem.loadStyleProfile();
+    profile.glossary.TBD = "暂无明确结论，待评审确认";
+    profile.contactPreferences["测试组"] = "暂无固定模板，直接列缺陷单号";
+    mem.saveStyleProfile(profile);
+
+    const reloaded = mem.loadStyleProfile();
+    expect(reloaded.glossary.TBD).toBe("暂无明确结论，待评审确认");
+    expect(reloaded.contactPreferences["测试组"]).toBe("暂无固定模板，直接列缺陷单号");
+  });
 });
