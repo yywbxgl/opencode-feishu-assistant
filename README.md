@@ -128,20 +128,25 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
 
 - **Your data stays local:** Personal settings and local chat cache live exclusively in `~/.config/opencode-feishu-assistant/` (customizable via `FEISHU_ASSISTANT_HOME`), completely separate from the plugin package.
 - **No silent actions:** External messages are never sent by the AI directly, and `STYLE.md` is never overwritten without your confirmation.
-- **Native OpenCode permissions & model control:** The plugin does not maintain duplicate model or permission settings. Out of the box, `feishu-assistant` inherits OpenCode's default model and permissions (including `.env` read protection). If you want permission isolation (e.g. read-only mode, directory boundaries, or blocking specific shell commands) or a dedicated model for L2 research sessions, configure `agents["feishu-assistant"]` directly in `~/.config/opencode/opencode.jsonc` (L1 stateless tasks automatically follow OpenCode's top-level `model`):
+- **Native OpenCode permissions, anti-bypass guardrails & model control:** Out of the box, `feishu-assistant` adds default `ask` guardrails for direct `*lark-cli*` shell invocations and the `lark-im` skill (without downgrading stricter user `deny` rules), and background sessions already notify you via Feishu bot DM + OpenCode Mobile Push whenever permission approval is required. To also guard all other agents/subagents against direct CLI sends or customize the L2 research model, configure `~/.config/opencode/opencode.jsonc` directly (L1 stateless tasks automatically follow OpenCode's top-level `model`):
 
   ```jsonc
   {
     "$schema": "https://opencode.ai/config.json",
     "model": "provider/default-model",
+    "permissions": [
+      { "action": "shell", "resource": "*lark-cli*+messages-send*", "effect": "ask" },
+      { "action": "shell", "resource": "*lark-cli*+messages-reply*", "effect": "ask" },
+      { "action": "shell", "resource": "*lark-cli*im/v1/messages*", "effect": "ask" }
+    ],
     "agents": {
       "feishu-assistant": {
         "model": "provider/research-model#high",
         "permissions": [
+          { "action": "shell", "resource": "*lark-cli*", "effect": "ask" },
+          { "action": "skill", "resource": "lark-im", "effect": "ask" },
           { "action": "edit", "resource": "*", "effect": "deny" },
-          { "action": "shell", "resource": "git push *", "effect": "deny" },
-          { "action": "external_directory", "resource": "*", "effect": "deny" },
-          { "action": "external_directory", "resource": "~/workspace/*", "effect": "allow" }
+          { "action": "shell", "resource": "git push *", "effect": "deny" }
         ]
       }
     }

@@ -96,7 +96,13 @@ export type {
   SmokeTestOptions,
   SmokeTestReport,
 } from "./modules/smoke/service.js";
-export { FEISHU_ASSISTANT_AGENT, registerFeishuAgents } from "./opencode/agents.js";
+export {
+  ensureFeishuGuardrailPermissions,
+  FEISHU_ASSISTANT_AGENT,
+  FEISHU_ASSISTANT_DEFAULT_PERMISSIONS,
+  registerFeishuAgents,
+} from "./opencode/agents.js";
+export type { AgentPermissionRule } from "./opencode/agents.js";
 export {
   createOpenCodeCognitiveRuntime,
   createOpenCodeSessionLauncher,

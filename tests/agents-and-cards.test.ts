@@ -8,7 +8,9 @@ import {
   buildResolvedDraftCard,
   buildResolvedStyleProposalCard,
   buildStyleProposalCard,
+  ensureFeishuGuardrailPermissions,
   FEISHU_ASSISTANT_AGENT,
+  FEISHU_ASSISTANT_DEFAULT_PERMISSIONS,
   parseModelRef,
   registerFeishuAgents,
   validateFeishuCard20,
@@ -55,11 +57,13 @@ const SAMPLE_PROPOSAL = {
 };
 
 describe("Agent registration, model parser & Card 2.0 strict validation", () => {
-  it("registers feishu-assistant without overriding OpenCode-configured model or permissions", async () => {
+  it("registers feishu-assistant with default lark-cli/lark-im ask guardrails without overriding user model or stricter deny rules", async () => {
     const existingModel = { providerID: "github-copilot", id: "gemini-4-neon", variant: "high" };
+    // Simulate OpenCode's default base policy (`*/* -> allow`) + custom user rules
     const existingPermissions = [
-      { action: "edit", resource: "*", effect: "deny" },
-      { action: "shell", resource: "git push *", effect: "deny" },
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "edit", resource: "*", effect: "deny" as const },
+      { action: "shell", resource: "git push *", effect: "deny" as const },
     ];
     const draft: Record<string, unknown> = {
       id: FEISHU_ASSISTANT_AGENT,
@@ -86,7 +90,36 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
     expect(typeof draft.description).toBe("string");
     expect(typeof draft.instructions).toBe("string");
     expect(draft.model).toBe(existingModel);
-    expect(draft.permissions).toBe(existingPermissions);
+    expect(draft.permissions).toEqual([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "edit", resource: "*", effect: "deny" },
+      { action: "shell", resource: "git push *", effect: "deny" },
+      ...FEISHU_ASSISTANT_DEFAULT_PERMISSIONS,
+    ]);
+
+    // Never downgrades stricter user `deny` rules to `ask`
+    const strictDeny = ensureFeishuGuardrailPermissions([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "skill", resource: "lark-im", effect: "deny" },
+    ]);
+    expect(strictDeny).toEqual([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "skill", resource: "lark-im", effect: "deny" },
+    ]);
+
+    // Respects explicit user rule for the exact (action, resource) pair without duplicating
+    const explicitUser = ensureFeishuGuardrailPermissions([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "*lark-cli*", effect: "deny" },
+      { action: "skill", resource: "lark-im", effect: "ask" },
+    ]);
+    expect(explicitUser).toEqual([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "*lark-cli*", effect: "deny" },
+      { action: "skill", resource: "lark-im", effect: "ask" },
+    ]);
   });
 
   it("parses provider/model#variant strings accurately", () => {

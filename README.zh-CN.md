@@ -128,20 +128,25 @@ flowchart LR
 
 - **数据完全留在本地**：所有个人配置与本地聊天缓存都保存在 `~/.config/opencode-feishu-assistant/`（可通过 `FEISHU_ASSISTANT_HOME` 自定义），与插件代码完全隔离。
 - **绝不静默操作**：AI 无法绕过你向任何外部会话发送消息，也不会在你未确认的情况下改写你的 `STYLE.md`。
-- **原生 OpenCode 权限隔离与模型配置**：插件不再维护重复的模型与权限配置。默认开箱即用，继承 OpenCode 全局模型与默认权限（自带 `.env` 敏感文件读取保护）。如需对 `feishu-assistant` 做权限隔离（如只读模式、限制可访问目录、禁止特定 Shell 命令）或单独指定 L2 深度调研模型，直接在 `~/.config/opencode/opencode.jsonc` 的 `agents["feishu-assistant"]` 中配置即可（L1 无状态任务会自动跟随 OpenCode 顶层 `model`）：
+- **原生 OpenCode 权限隔离、防绕过守卫与模型配置**：插件内置默认安全守卫——`feishu-assistant` 对通过 Shell 直接调用 `*lark-cli*` 或加载 `lark-im` 技能默认要求人工确认（`ask`，且不降级用户自定义的 `deny` 规则），后台会话触发权限确认时会通过飞书机器人与 OpenCode 手机 App 通知你。如需进一步收紧全局任意代理/子代理的外发命令，或单独指定 L2 深度调研模型，直接在 `~/.config/opencode/opencode.jsonc` 配置即可（L1 无状态任务会自动跟随 OpenCode 顶层 `model`）：
 
   ```jsonc
   {
     "$schema": "https://opencode.ai/config.json",
     "model": "provider/default-model",
+    "permissions": [
+      { "action": "shell", "resource": "*lark-cli*+messages-send*", "effect": "ask" },
+      { "action": "shell", "resource": "*lark-cli*+messages-reply*", "effect": "ask" },
+      { "action": "shell", "resource": "*lark-cli*im/v1/messages*", "effect": "ask" }
+    ],
     "agents": {
       "feishu-assistant": {
         "model": "provider/research-model#high",
         "permissions": [
+          { "action": "shell", "resource": "*lark-cli*", "effect": "ask" },
+          { "action": "skill", "resource": "lark-im", "effect": "ask" },
           { "action": "edit", "resource": "*", "effect": "deny" },
-          { "action": "shell", "resource": "git push *", "effect": "deny" },
-          { "action": "external_directory", "resource": "*", "effect": "deny" },
-          { "action": "external_directory", "resource": "~/workspace/*", "effect": "allow" }
+          { "action": "shell", "resource": "git push *", "effect": "deny" }
         ]
       }
     }
