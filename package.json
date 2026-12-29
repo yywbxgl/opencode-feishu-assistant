@@ -1,6 +1,6 @@
 {
   "name": "opencode-feishu-assistant",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "OpenCode V2 personal Feishu assistant plugin: 3-tier cognition (L1 stateless + L2 deep research + mobile push), Card 2.0 approval, bidirectional bot DM, Feishu-tag group archive (FTS5), dual-track daily digest, and Markdown-first style evolution.",
   "type": "module",
   "main": "./dist/index.js",
