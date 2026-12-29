@@ -650,7 +650,6 @@ export class StyleReviewService {
     }
 
     // L1 Stateless structured style review (no OpenCode session created)
-    const model = config.runtime.fastModel || config.runtime.model;
     const rawDataJson = JSON.stringify({
       stats: samples.stats,
       candidateTerms: samples.candidateTerms ?? [],
@@ -680,7 +679,6 @@ export class StyleReviewService {
     const result = await cognition.generateStructured({
       prompt,
       schema: StatelessStyleReviewOutputSchema,
-      model,
     });
 
     if (result.changes.length === 0) {

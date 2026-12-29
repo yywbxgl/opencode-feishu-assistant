@@ -807,9 +807,7 @@ export class InboxService {
       return { ok: false, message: "当前运行环境不支持无状态改写草稿。" };
     }
 
-    const config = this.configStore.load();
     const style = this.memoryFiles.loadStyleProfile();
-    const model = config.runtime.fastModel || config.runtime.model;
 
     const prompt = [
       "你正在帮用户按要求改写一条待审批的飞书回复草稿。",
@@ -830,7 +828,6 @@ export class InboxService {
     const rewritten = await params.cognition.generateStructured({
       prompt,
       schema: DraftRewriteOutputSchema,
-      model,
     });
 
     // Push the refreshed Card 2.0 FIRST so the old draft is never lost if card delivery fails
@@ -982,7 +979,6 @@ export class InboxService {
     // L1 Smart Pre-Triage Router (one decision per conversation batch to prevent fragmented cards)
     if (cognition.hasStatelessGeneration()) {
       const style = this.memoryFiles.loadStyleProfile();
-      const fastModel = config.runtime.fastModel || config.runtime.model;
       const projectBriefSummaries = this.storage.listProjectBriefs().map((b) => ({
         project: b.project,
         title: b.title,
@@ -1111,7 +1107,6 @@ export class InboxService {
           const routed = await cognition.generateStructured({
             prompt,
             schema: InboxL1DecisionSchema,
-            model: fastModel,
           });
 
           if (routed.decision === "skip") {
@@ -1188,7 +1183,6 @@ export class InboxService {
         directory: config.runtime.sessionDirectory,
         agent: "feishu-assistant",
         taskType: "triage",
-        model: config.runtime.model,
         phonePush: shouldPushPhone
           ? {
               title,

@@ -128,7 +128,25 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
 
 - **Your data stays local:** Personal settings and local chat cache live exclusively in `~/.config/opencode-feishu-assistant/` (customizable via `FEISHU_ASSISTANT_HOME`), completely separate from the plugin package.
 - **No silent actions:** External messages are never sent by the AI directly, and `STYLE.md` is never overwritten without your confirmation.
-- **Configurable research access:** By default, the assistant can inspect your local repos and dev tools to give accurate answers; you can restrict it to read-only or specific directories anytime in `config.json`.
+- **Native OpenCode permissions & model control:** The plugin does not maintain duplicate model or permission settings. Out of the box, `feishu-assistant` inherits OpenCode's default model and permissions (including `.env` read protection). If you want permission isolation (e.g. read-only mode, directory boundaries, or blocking specific shell commands) or a dedicated model for L2 research sessions, configure `agents["feishu-assistant"]` directly in `~/.config/opencode/opencode.jsonc` (L1 stateless tasks automatically follow OpenCode's top-level `model`):
+
+  ```jsonc
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "model": "provider/default-model",
+    "agents": {
+      "feishu-assistant": {
+        "model": "provider/research-model#high",
+        "permissions": [
+          { "action": "edit", "resource": "*", "effect": "deny" },
+          { "action": "shell", "resource": "git push *", "effect": "deny" },
+          { "action": "external_directory", "resource": "*", "effect": "deny" },
+          { "action": "external_directory", "resource": "~/workspace/*", "effect": "allow" }
+        ]
+      }
+    }
+  }
+  ```
 
 ---
 

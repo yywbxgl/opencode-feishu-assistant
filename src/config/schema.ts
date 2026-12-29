@@ -122,23 +122,6 @@ export const StyleProfileSchema = z.object({
   signOff: z.string().default(""),
 });
 
-export const AssistantPermissionsSchema = z.object({
-  /**
-   * Permission mode for the unified `feishu-assistant` agent:
-   * - "open" (default): keeps research tools (shell/git/gerrit/jira/read/etc.) unrestricted so code review & lookups work smoothly.
-   * - "readonly": denies file mutations (edit) while still allowing read/shell/lookups.
-   * - "custom": applies denyActions / allowedExternalDirectories / denyShellPatterns explicitly.
-   */
-  mode: z.enum(["open", "readonly", "custom"]).default("open"),
-  denyActions: z.array(z.string()).default([]),
-  allowedExternalDirectories: z.array(z.string()).default([]),
-  denyShellPatterns: z.array(z.string()).default([]),
-});
-
-export const SecurityConfigSchema = z.object({
-  permissions: AssistantPermissionsSchema.default(() => AssistantPermissionsSchema.parse({})),
-});
-
 export const LarkConfigSchema = z.object({
   cliPath: z.string().optional(),
   defaultProfile: z.string().default("default"),
@@ -147,10 +130,6 @@ export const LarkConfigSchema = z.object({
 export const RuntimeConfigSchema = z.object({
   /** Optional directory where background L2 sessions are created; defaults to user home directory (~, OpenCode's default project) */
   sessionDirectory: z.string().optional(),
-  /** Optional model override for heavy L2 sessions, written as "providerID/modelID" or "providerID/modelID#variant" */
-  model: z.string().optional(),
-  /** Optional faster model override for L1 stateless generation (digest, style, quick triage) */
-  fastModel: z.string().optional(),
   /** Send native push notifications to the OpenCode Mobile App */
   mobilePush: z.boolean().default(true),
   /** Whether to auto-start background scheduler & event listeners on plugin load */
@@ -176,14 +155,12 @@ export const AssistantConfigSchema = z.object({
       botChat: BotChatModuleSchema.parse({}),
     })),
   knowledgeSources: KnowledgeSourcesSchema.default(() => KnowledgeSourcesSchema.parse({})),
-  security: SecurityConfigSchema.default(() => SecurityConfigSchema.parse({})),
   runtime: RuntimeConfigSchema.default(() => RuntimeConfigSchema.parse({})),
 });
 
 export type AssistantConfig = z.infer<typeof AssistantConfigSchema>;
 export type StyleProfile = z.infer<typeof StyleProfileSchema>;
 export type KnowledgeSources = z.infer<typeof KnowledgeSourcesSchema>;
-export type AssistantPermissionsConfig = z.infer<typeof AssistantPermissionsSchema>;
 
 export function createDefaultConfig(): AssistantConfig {
   return AssistantConfigSchema.parse({});

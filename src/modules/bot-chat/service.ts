@@ -486,11 +486,9 @@ export class BotChatService {
         '输出 JSON：{ "action": "answer"|"rewrite_draft"|"deep_research", "reply": "action=answer时的直接中文回复", "rewriteInstruction": "action=rewrite_draft时的改写指令", "researchGoal": "action=deep_research时的调研目标" }',
       ].join("\n");
 
-      const model = config.runtime.fastModel || config.runtime.model;
       const routed = await cognition.generateStructured({
         prompt,
         schema: BotChatRouteSchema,
-        model,
       });
 
       if (routed.action === "rewrite_draft") {
@@ -669,7 +667,6 @@ export class BotChatService {
       directory: config.runtime.sessionDirectory,
       agent: "feishu-assistant",
       taskType: "bot-chat",
-      model: config.runtime.model,
       phonePush: shouldPushPhone
         ? {
             title,

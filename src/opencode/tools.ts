@@ -505,10 +505,7 @@ export async function registerFeishuTools(
             sessionDirectory: resolveSessionDirectory(config.runtime.sessionDirectory),
             statelessReady: Boolean(runtime.getCognitiveRuntime()?.hasStatelessGeneration()),
             mobilePush: config.runtime.mobilePush,
-            model: config.runtime.model ?? "",
-            fastModel: config.runtime.fastModel ?? "",
           },
-          security: config.security,
           jobs: runtime.scheduler.getSnapshots(),
           stats: runtime.storage.getSummaryStats(),
         });
@@ -518,7 +515,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "update_config",
       description:
-        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs / listeners (sensitive fields such as `lark.cliPath` and `security.permissions` must be edited manually in `config.json`).",
+        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs / listeners (sensitive fields such as `lark.cliPath` must be edited manually in `config.json`; model and agent permissions are configured natively in OpenCode's `opencode.jsonc`).",
       input: z.object({
         timezone: z.string().min(1).optional(),
         lark: z

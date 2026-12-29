@@ -412,7 +412,6 @@ export class DailyDigestService {
     }
 
     // 5. L1 Stateless structured generation (no heavy OpenCode session spawned)
-    const model = config.runtime.fastModel || config.runtime.model;
     const projectUpdates: ProjectEveningUpdate[] = [];
     const notices: string[] = [];
     const projectErrors: string[] = [];
@@ -443,7 +442,6 @@ export class DailyDigestService {
         const distilled = await cognition.generateStructured({
           prompt,
           schema: StatelessProjectDistillSchema,
-          model,
         });
         await this.saveProjectBrief({
           project: bundle.project,
@@ -513,7 +511,6 @@ export class DailyDigestService {
       const recap = await cognition.generateStructured({
         prompt,
         schema: StatelessPersonalRecapSchema,
-        model,
       });
       const pushed = await this.pushPersonalRecap({
         dateLabel: window.dateLabel,

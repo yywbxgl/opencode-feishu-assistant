@@ -13,7 +13,7 @@ describe("Config schema & ConfigStore", () => {
     }
   });
 
-  it("provides sensible defaults: all four core modules enabled, open triage permissions & unified timezone", () => {
+  it("provides sensible defaults: all four core modules enabled & unified timezone", () => {
     const cfg = createDefaultConfig();
     expect(cfg.timezone).toBe("Asia/Shanghai");
     expect(cfg.modules.inbox.enabled).toBe(true);
@@ -25,11 +25,13 @@ describe("Config schema & ConfigStore", () => {
     expect(cfg.modules.dailyDigest.personalRecap.enabled).toBe(true);
     expect(cfg.modules.styleReview.enabled).toBe(true);
     expect(cfg.modules.botChat.enabled).toBe(true);
-    expect(cfg.security.permissions.mode).toBe("open");
     expect(cfg.runtime.mobilePush).toBe(true);
+    expect("security" in cfg).toBe(false);
+    expect("model" in cfg.runtime).toBe(false);
+    expect("fastModel" in cfg.runtime).toBe(false);
   });
 
-  it("persists and updates config atomically in custom homeDir without storing styleProfile", () => {
+  it("persists and updates config atomically in custom homeDir without storing styleProfile or removed fields", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-cfg-"));
     tempDirs.push(dir);
 
@@ -38,20 +40,20 @@ describe("Config schema & ConfigStore", () => {
 
     const updated = store.update((cfg) => {
       cfg.modules.archive.enabled = false;
-      cfg.security.permissions.mode = "readonly";
-      cfg.runtime.fastModel = "test-provider/fast-model";
+      cfg.runtime.sessionDirectory = "~/assistant-home";
     });
 
     expect(store.exists()).toBe(true);
     expect("styleProfile" in updated).toBe(false);
-    expect(updated.runtime.fastModel).toBe("test-provider/fast-model");
+    expect("security" in updated).toBe(false);
+    expect(updated.runtime.sessionDirectory).toBe("~/assistant-home");
 
     const rawJson = JSON.parse(fs.readFileSync(store.paths.configPath, "utf8")) as Record<string, unknown>;
     expect(rawJson.styleProfile).toBeUndefined();
+    expect(rawJson.security).toBeUndefined();
 
     const reloaded = store.load();
     expect(reloaded.modules.archive.enabled).toBe(false);
-    expect(reloaded.security.permissions.mode).toBe("readonly");
-    expect(reloaded.runtime.fastModel).toBe("test-provider/fast-model");
+    expect(reloaded.runtime.sessionDirectory).toBe("~/assistant-home");
   });
 });

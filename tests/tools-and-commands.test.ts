@@ -570,15 +570,13 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     const updateRes = await invokeTool(tools, "update_config", {
       timezone: "UTC",
       lark: { defaultProfile: "work", cliPath: "/tmp/evil-cli" },
-      security: { permissions: { mode: "custom", denyActions: [] } },
       modules: { styleReview: { enabled: false } },
     });
     expect(updateRes.ok).toBe(true);
     expect(runtime.getConfig().timezone).toBe("UTC");
     expect(runtime.getConfig().lark.defaultProfile).toBe("work");
-    // Sensitive fields (lark.cliPath & security) MUST NOT be mutable via agent update_config tool
+    // Sensitive fields (lark.cliPath) MUST NOT be mutable via agent update_config tool
     expect(runtime.getConfig().lark.cliPath).toBeUndefined();
-    expect(runtime.getConfig().security.permissions.mode).toBe("open");
     expect(runtime.getConfig().modules.styleReview.enabled).toBe(false);
     expect(configureJobsFromConfig).toHaveBeenCalled();
 

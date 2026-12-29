@@ -1,6 +1,6 @@
+import type { Plugin } from "@opencode/plugin";
 import { describe, expect, it } from "vitest";
 import {
-  buildAssistantPermissions,
   buildAtAllNoticeCard,
   buildPendingApprovalCard,
   buildPersonalRecapCard,
@@ -8,7 +8,9 @@ import {
   buildResolvedDraftCard,
   buildResolvedStyleProposalCard,
   buildStyleProposalCard,
+  FEISHU_ASSISTANT_AGENT,
   parseModelRef,
+  registerFeishuAgents,
   validateFeishuCard20,
 } from "../src/index.js";
 
@@ -52,30 +54,39 @@ const SAMPLE_PROPOSAL = {
   resolvedAt: null,
 };
 
-describe("Agents permissions, model parser & Card 2.0 strict validation", () => {
-  it("builds open permissions by default and tightens cleanly when configured", () => {
-    const open = buildAssistantPermissions({
-      mode: "open",
-      denyActions: [],
-      allowedExternalDirectories: [],
-      denyShellPatterns: [],
-    });
-    expect(open).toEqual([{ action: "*", resource: "*", effect: "allow" }]);
+describe("Agent registration, model parser & Card 2.0 strict validation", () => {
+  it("registers feishu-assistant without overriding OpenCode-configured model or permissions", async () => {
+    const existingModel = { providerID: "github-copilot", id: "gemini-4-neon", variant: "high" };
+    const existingPermissions = [
+      { action: "edit", resource: "*", effect: "deny" },
+      { action: "shell", resource: "git push *", effect: "deny" },
+    ];
+    const draft: Record<string, unknown> = {
+      id: FEISHU_ASSISTANT_AGENT,
+      model: existingModel,
+      permissions: existingPermissions,
+    };
 
-    const readonly = buildAssistantPermissions({
-      mode: "readonly",
-      denyActions: ["webfetch"],
-      allowedExternalDirectories: ["/home/user/repos/*"],
-      denyShellPatterns: ["git push *"],
-    });
-    expect(readonly).toContainEqual({ action: "edit", resource: "*", effect: "deny" });
-    expect(readonly).toContainEqual({ action: "webfetch", resource: "*", effect: "deny" });
-    expect(readonly).toContainEqual({
-      action: "external_directory",
-      resource: "/home/user/repos/*",
-      effect: "allow",
-    });
-    expect(readonly).toContainEqual({ action: "shell", resource: "git push *", effect: "deny" });
+    const ctx = {
+      agent: {
+        transform: async (fn: (editor: unknown) => void) => {
+          fn({
+            update: (name: string, updater: (agent: Record<string, unknown>) => void) => {
+              expect(name).toBe(FEISHU_ASSISTANT_AGENT);
+              updater(draft);
+            },
+          });
+        },
+      },
+    } as unknown as Plugin.Context;
+
+    await registerFeishuAgents(ctx);
+
+    expect(draft.mode).toBe("all");
+    expect(typeof draft.description).toBe("string");
+    expect(typeof draft.instructions).toBe("string");
+    expect(draft.model).toBe(existingModel);
+    expect(draft.permissions).toBe(existingPermissions);
   });
 
   it("parses provider/model#variant strings accurately", () => {

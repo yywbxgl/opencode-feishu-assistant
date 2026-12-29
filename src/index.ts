@@ -96,7 +96,7 @@ export type {
   SmokeTestOptions,
   SmokeTestReport,
 } from "./modules/smoke/service.js";
-export { buildAssistantPermissions, FEISHU_ASSISTANT_AGENT } from "./opencode/agents.js";
+export { FEISHU_ASSISTANT_AGENT, registerFeishuAgents } from "./opencode/agents.js";
 export {
   createOpenCodeCognitiveRuntime,
   createOpenCodeSessionLauncher,
@@ -119,7 +119,7 @@ export default Plugin.define({
     });
     const detachLocation = runtime.attachLocationContext(ctx, cognition);
 
-    await registerFeishuAgents(ctx, runtime);
+    await registerFeishuAgents(ctx);
     await registerFeishuTools(ctx, runtime);
     await registerFeishuCommands(ctx, runtime);
 
