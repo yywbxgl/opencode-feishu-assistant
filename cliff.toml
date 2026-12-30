@@ -1,0 +1,46 @@
+# git-cliff configuration for GitHub Release Notes
+# https://git-cliff.org/docs/configuration
+
+[changelog]
+body = """
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}\
+{% if commit.breaking %}[**breaking**] {% endif %}\
+{{ commit.message | upper_first }} ([{{ commit.id | truncate(length=7, end="") }}](<REPO>/commit/{{ commit.id }}))\
+{% endfor %}
+{% endfor %}\
+{% if previous.version and version %}
+**Full Changelog**: <REPO>/compare/{{ previous.version }}...{{ version }}
+{% endif %}
+"""
+trim = true
+render_always = true
+postprocessors = [
+  { pattern = '<REPO>', replace = "https://github.com/yywbxgl/opencode-feishu-assistant" },
+]
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+commit_preprocessors = [
+  { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "([#${2}](<REPO>/issues/${2}))" },
+]
+protect_breaking_commits = true
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->🚀 Features" },
+  { message = "^fix", group = "<!-- 1 -->🐛 Bug Fixes" },
+  { message = "^refactor", group = "<!-- 2 -->🚜 Refactor" },
+  { message = "^perf", group = "<!-- 3 -->⚡ Performance" },
+  { message = "^doc", group = "<!-- 4 -->📚 Documentation" },
+  { message = "^test", group = "<!-- 5 -->🧪 Testing" },
+  { message = "^chore\\(release\\):", skip = true },
+  { message = "^chore|^ci|^build|^style", group = "<!-- 6 -->⚙️ Miscellaneous Tasks" },
+  { message = "^revert", group = "<!-- 7 -->◀️ Revert" },
+]
+filter_commits = true
+tag_pattern = "v[0-9].*"
+topo_order = false
+sort_commits = "oldest"
