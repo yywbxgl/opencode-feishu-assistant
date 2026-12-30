@@ -240,7 +240,7 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     expect(kept.some((m) => m.messageId === "om_batch_079")).toBe(true);
   });
 
-  it("supports FTS5 trigram substring & BM25 ranking, routes <=2 char CJK to LIKE, and upgrades legacy unicode61 FTS tables", () => {
+  it("supports FTS5 trigram substring & BM25 ranking and routes <=2 char CJK to LIKE", () => {
     const storage = makeStorage();
     const baseMs = Date.parse("2026-12-20T08:00:00Z");
 
@@ -315,37 +315,6 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     // Mixed length query (4-char + 2-char) routes to LIKE and matches both terms
     const mixedHits = storage.searchArchiveMessages({ query: "诊断协议 日志", project: "ALPHA" });
     expect(mixedHits.map((m) => m.messageId)).toEqual(["om_1"]);
-
-    // Simulate legacy unicode61 FTS5 table on disk and verify automatic upgrade + rebuild on reopen
-    storage.db.exec(`
-      DROP TRIGGER IF EXISTS trg_archive_ai;
-      DROP TRIGGER IF EXISTS trg_archive_ad;
-      DROP TRIGGER IF EXISTS trg_archive_au;
-      DROP TABLE IF EXISTS chat_archive_fts;
-      CREATE VIRTUAL TABLE chat_archive_fts USING fts5(
-        message_id UNINDEXED,
-        chat_name,
-        project,
-        sender_name,
-        content,
-        content='chat_archive_messages',
-        content_rowid='rowid'
-      );
-    `);
-    // Call internal migration via a fresh instance on a temp file or direct check
-    const legacyRow = storage.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
-      .get<{ sql: string }>();
-    expect(legacyRow?.sql).not.toMatch(/trigram/i);
-
-    (storage as unknown as { ensureArchiveFtsTrigram(): void }).ensureArchiveFtsTrigram();
-    const upgradedRow = storage.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
-      .get<{ sql: string }>();
-    expect(upgradedRow?.sql).toMatch(/tokenize\s*=\s*['"]?trigram/i);
-    expect(storage.searchArchiveMessages({ query: "缓冲区泄漏", project: "ALPHA" }).map((m) => m.messageId)).toEqual([
-      "om_2",
-    ]);
   });
 
   it("expands neighboring same-chat context window within ±maxMinutes while respecting noise & exclusions", () => {

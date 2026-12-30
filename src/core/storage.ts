@@ -165,36 +165,6 @@ export interface ArchiveContextWindowOptions {
   excludeMessageIds?: Iterable<string>;
 }
 
-const ARCHIVE_FTS_SCHEMA_SQL = `
-CREATE VIRTUAL TABLE IF NOT EXISTS chat_archive_fts USING fts5(
-  message_id UNINDEXED,
-  chat_name,
-  project,
-  sender_name,
-  content,
-  content='chat_archive_messages',
-  content_rowid='rowid',
-  tokenize='trigram'
-);
-
-CREATE TRIGGER IF NOT EXISTS trg_archive_ai AFTER INSERT ON chat_archive_messages BEGIN
-  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
-  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_archive_ad AFTER DELETE ON chat_archive_messages BEGIN
-  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
-  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_archive_au AFTER UPDATE ON chat_archive_messages BEGIN
-  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
-  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
-  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
-  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
-END;
-`;
-
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS kv_state (
   key TEXT PRIMARY KEY,
@@ -281,7 +251,33 @@ CREATE INDEX IF NOT EXISTS idx_archive_chat_time ON chat_archive_messages(chat_i
 CREATE INDEX IF NOT EXISTS idx_archive_project_time ON chat_archive_messages(project, create_time_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_archive_reply_to ON chat_archive_messages(reply_to);
 
-${ARCHIVE_FTS_SCHEMA_SQL}
+CREATE VIRTUAL TABLE IF NOT EXISTS chat_archive_fts USING fts5(
+  message_id UNINDEXED,
+  chat_name,
+  project,
+  sender_name,
+  content,
+  content='chat_archive_messages',
+  content_rowid='rowid',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_archive_ai AFTER INSERT ON chat_archive_messages BEGIN
+  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
+  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_archive_ad AFTER DELETE ON chat_archive_messages BEGIN
+  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
+  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_archive_au AFTER UPDATE ON chat_archive_messages BEGIN
+  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
+  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
+  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
+  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
+END;
 
 CREATE TABLE IF NOT EXISTS chat_sync_cursors (
   chat_id TEXT PRIMARY KEY,
@@ -415,26 +411,6 @@ export class AssistantStorage {
     this.dbPath = dbPath;
     this.db = openSqliteDatabase(dbPath);
     this.db.exec(SCHEMA_SQL);
-    this.ensureArchiveFtsTrigram();
-  }
-
-  private ensureArchiveFtsTrigram(): void {
-    const row = this.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
-      .get<{ sql: string }>();
-    if (!row?.sql || /tokenize\s*=\s*['"]?trigram/i.test(row.sql)) {
-      return;
-    }
-    this.db.transaction(() => {
-      this.db.exec(`
-        DROP TRIGGER IF EXISTS trg_archive_ai;
-        DROP TRIGGER IF EXISTS trg_archive_ad;
-        DROP TRIGGER IF EXISTS trg_archive_au;
-        DROP TABLE IF EXISTS chat_archive_fts;
-      `);
-      this.db.exec(ARCHIVE_FTS_SCHEMA_SQL);
-      this.db.exec("INSERT INTO chat_archive_fts(chat_archive_fts) VALUES('rebuild');");
-    });
   }
 
   close(): void {
