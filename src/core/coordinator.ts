@@ -139,12 +139,6 @@ class AssistantRuntimeImpl implements AssistantRuntime {
     this.botChat = new BotChatService({
       storage: this.storage,
       lark: this.lark,
-      configStore: this.configStore,
-      memoryFiles: this.memoryFiles,
-      archive: this.archive,
-      inbox: this.inbox,
-      dailyDigest: this.dailyDigest,
-      styleReview: this.styleReview,
       logger: this.logger.child("bot-chat"),
     });
     this.smoke = new SmokeTestService(this.lark, {
@@ -158,13 +152,12 @@ class AssistantRuntimeImpl implements AssistantRuntime {
       },
     });
 
-    // Wire built-in interactive card handlers, smoke Dry-Run interceptor & bidirectional bot DM handler
+    // Wire built-in interactive card handlers, smoke Dry-Run interceptor & owner-only bot command handler
     this.smoke.registerCardInterceptor(this.cardRouter);
     this.inbox.registerCardHandlers(this.cardRouter);
     this.styleReview.registerCardHandlers(this.cardRouter);
     this.botChat.registerHandler(this.botRouter);
     this.botChat.attachRuntime({
-      getCognition: () => this.cognitiveRuntime,
       jobRunner: {
         runJob: async (jobId, arg) => {
           this.configureJobsFromConfig();

@@ -3,6 +3,7 @@ import type { ConfigStore } from "../../config/store.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { createLogger, type Logger } from "../../core/logger.js";
 import type {
+  ArchiveContextWindowOptions,
   ArchivedChatMessage,
   AssistantStorage,
   SearchArchiveParams,
@@ -291,6 +292,13 @@ export class ArchiveService {
 
   getArchiveMessagesByIds(messageIds: string[]): ArchivedChatMessage[] {
     return this.storage.getArchiveMessagesByIds(messageIds);
+  }
+
+  getArchiveContextWindow(
+    anchors: ArchivedChatMessage[],
+    opts?: ArchiveContextWindowOptions,
+  ): ArchivedChatMessage[] {
+    return this.storage.getArchiveContextWindow(anchors, opts);
   }
 
   async discoverChats(query?: string): Promise<Array<{ chatId: string; name: string; description: string }>> {

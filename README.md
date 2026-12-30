@@ -52,8 +52,8 @@ A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches u
 - ⚡ **3-Tier Cognition & OpenCode Mobile Push**
   Uses OpenCode V2's native stateless generation (`experimental.generate`) for fast, session-free daily digests, style reviews, and simple inbox replies — only spawning full research sessions for complex technical investigations, paired with native **OpenCode Mobile App push notifications**.
 
-- 💬 **Bidirectional Owner-Only Bot DM (with Short-Term Memory & Session Resume)**
-  Chat directly with your Feishu Bot from your phone to run quick commands (`help`, `status`, `drafts`, `triage`, `digest`, `style`), reply to any approval card to rewrite a draft on the spot, hold multi-turn follow-up conversations over local group memory, or quote-reply to any deep-research summary to resume the exact same OpenCode session. Strictly fail-closed to your own `open_id` in P2P DMs.
+- 💬 **Owner-Only Bot DM Quick Commands**
+  Send quick commands (`help`, `status`, `drafts`, `triage`, `digest`, `style`, `smoke`) directly to your Feishu Bot from your phone to inspect status or trigger jobs on demand (0 LLM tokens), while keeping open-ended Q&A and deep research inside OpenCode. Strictly fail-closed to your own `open_id` in P2P DMs.
 
 - 📝 **Markdown-First Local Memory**
   Human-editable `STYLE.md`, `daily/YYYY-MM.md`, and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — zero external Wiki setup required, cross-platform pure TypeScript with zero native build tools.

@@ -79,7 +79,7 @@ export {
   normalizeIncomingMessage,
 } from "./modules/inbox/filters.js";
 export { buildTriagePrompt } from "./modules/inbox/prompt.js";
-export { DraftRewriteOutputSchema, InboxL1DecisionSchema, InboxService } from "./modules/inbox/service.js";
+export { InboxL1DecisionSchema, InboxService } from "./modules/inbox/service.js";
 export {
   extractCandidateGlossaryTerms,
   StyleChangeSchema,
@@ -106,7 +106,6 @@ export type { AgentPermissionRule } from "./opencode/agents.js";
 export {
   createOpenCodeCognitiveRuntime,
   createOpenCodeSessionLauncher,
-  extractLastAssistantText,
   parseModelRef,
   resolveSessionDirectory,
 } from "./opencode/launcher.js";

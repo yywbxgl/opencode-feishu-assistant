@@ -91,10 +91,8 @@ export const StyleReviewModuleSchema = z.object({
 });
 
 export const BotChatModuleSchema = z.object({
-  /** Enable bidirectional owner-only Feishu Bot DM listener (im.message.receive_v1) */
+  /** Enable owner-only Feishu Bot DM quick-command listener (im.message.receive_v1) */
   enabled: z.boolean().default(true),
-  /** Allow escalating complex Bot DM questions to a full L2 OpenCode research session */
-  allowDeepResearch: z.boolean().default(true),
 });
 
 export type BotChatModuleConfig = z.infer<typeof BotChatModuleSchema>;

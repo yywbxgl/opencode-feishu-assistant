@@ -15,25 +15,6 @@ export interface SessionLaunchParams {
   };
 }
 
-export interface SessionContinueParams {
-  sessionId: string;
-  text: string;
-  taskType?: string;
-  title?: string;
-  /** Optional native push notification to the OpenCode Mobile App */
-  phonePush?: {
-    title?: string;
-    body: string;
-    attention?: boolean;
-  };
-}
-
-export interface SessionContinueResult {
-  sessionId: string;
-  /** Last known message ID before this follow-up prompt so result relay ignores prior turns */
-  afterMessageId?: string | null;
-}
-
 export interface SessionLauncher {
   createAndPrompt(params: SessionLaunchParams): Promise<{ sessionId: string }>;
 }
@@ -70,7 +51,7 @@ export interface PhonePushParams {
  * Unified 3-tier OpenCode V2 cognitive bridge:
  * - L1 Stateless generation (`generateText` / `generateStructured` / `classify`):
  *   Zero sessions created, zero mobile app clutter, reuses OpenCode's configured Copilot/GPT models.
- * - L2 Full Coding/Research Agent (`createAndPrompt` + `waitForSessionResult`):
+ * - L2 Full Coding/Research Agent (`createAndPrompt`):
  *   Full OpenCode session with local codebase, skills, MCPs, and native Mobile App sync.
  * - Native Phone Push (`sendPhonePush` / `clearPhonePush`):
  *   Direct OpenCode Mobile App notifications that open the exact session on tap.
@@ -82,11 +63,6 @@ export interface CognitiveRuntime extends SessionLauncher {
   classify(params: ClassifyParams): Promise<{ value: string; reason?: string }>;
   sendPhonePush(params: PhonePushParams): Promise<void>;
   clearPhonePush(ids: string[]): Promise<void>;
-  continueSession?(params: SessionContinueParams): Promise<SessionContinueResult>;
-  waitForSessionResult?(
-    sessionId: string,
-    opts?: { timeoutMs?: number; afterMessageId?: string | null },
-  ): Promise<{ text: string | null }>;
 }
 
 /**

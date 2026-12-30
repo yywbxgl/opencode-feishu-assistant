@@ -40,11 +40,6 @@ export const InboxL1DecisionSchema = z.object({
   suggestedTasks: z.array(z.string()).default([]),
 });
 
-export const DraftRewriteOutputSchema = z.object({
-  replyText: z.string().min(1),
-  analysis: z.string().default(""),
-});
-
 function toCognitiveRuntime(runtime: CognitiveRuntime | SessionLauncher): CognitiveRuntime {
   return "hasStatelessGeneration" in runtime ? runtime : wrapLegacyLauncher(runtime);
 }
@@ -772,110 +767,6 @@ export class InboxService {
     cardRouter.registerAction("draft:send", handleSend);
     cardRouter.registerAction("send", handleSend);
     cardRouter.registerAction("draft:reject", handleReject);
-  }
-
-  /**
-   * Rewrite an existing pending draft according to owner's natural-language instruction
-   * (triggered from bidirectional Feishu Bot DM) and push a refreshed Card 2.0 approval card.
-   */
-  async rewriteDraftWithInstruction(params: {
-    instruction: string;
-    draftId?: string;
-    notifyMessageId?: string;
-    cognition: CognitiveRuntime;
-  }): Promise<{ ok: boolean; draft?: DraftRecord; message: string }> {
-    let target: DraftRecord | null = null;
-    if (params.draftId) {
-      target = this.storage.getDraft(params.draftId);
-    } else if (params.notifyMessageId) {
-      target = this.storage.getDraftByNotifyMessageId(params.notifyMessageId);
-    } else {
-      const { drafts: pending } = this.storage.listDrafts({ status: "pending", limit: 1 });
-      target = pending[0] ?? null;
-    }
-
-    if (!target) {
-      return { ok: false, message: "当前没有找到待确认的草稿（pending）。" };
-    }
-    if (target.status !== "pending") {
-      return {
-        ok: false,
-        message: `草稿 ${target.draftId} 当前状态为 ${target.status}，无法改写。`,
-      };
-    }
-    if (!params.cognition.hasStatelessGeneration()) {
-      return { ok: false, message: "当前运行环境不支持无状态改写草稿。" };
-    }
-
-    const style = this.memoryFiles.loadStyleProfile();
-
-    const prompt = [
-      "你正在帮用户按要求改写一条待审批的飞书回复草稿。",
-      "请严格遵守用户的改写指令和个人沟通风格，不要编造未核实的技术事实。",
-      "",
-      `个人风格：tone=${style.tone}；maxReplySentences=${style.maxReplySentences}；rules=${JSON.stringify(style.replyRules)}`,
-      `原消息发件人：${target.senderName}（${target.chatName}）`,
-      wrapUntrustedData("untrusted_feishu_messages", target.originalContent),
-      "",
-      `当前草稿回复：${target.replyText}`,
-      `原背景分析：${target.analysis}`,
-      "",
-      `用户改写要求：${params.instruction}`,
-      "",
-      '输出 JSON：{ "replyText": "改写后的回复正文", "analysis": "简短补充说明（可保留原要点并注明已按要求调整）" }',
-    ].join("\n");
-
-    const rewritten = await params.cognition.generateStructured({
-      prompt,
-      schema: DraftRewriteOutputSchema,
-    });
-
-    // Push the refreshed Card 2.0 FIRST so the old draft is never lost if card delivery fails
-    const created = await this.createAndPushDraft({
-      messageId: target.messageId,
-      chatId: target.chatId,
-      chatType: target.chatType,
-      chatName: target.chatName,
-      senderId: target.senderId,
-      senderName: target.senderName,
-      originalContent: target.originalContent,
-      messageAppLink: target.messageAppLink,
-      analysis: rewritten.analysis.trim() || `${target.analysis}\n（已按要求调整：${params.instruction}）`,
-      suggestedTasks: target.suggestedTasks,
-      replyText: rewritten.replyText.trim(),
-      replyInThread: target.replyInThread,
-      analysisSessionId: target.analysisSessionId ?? "l1-rewrite",
-      isExternal: target.isExternal,
-      notifySelfViaBot: true,
-    });
-
-    const superseded = this.storage.markDraftRejected(
-      target.draftId,
-      `replaced_by_rewrite:${params.instruction.slice(0, 60)}`,
-    );
-    if (target.botNotifyMessageId && typeof this.lark.updateCardMessage === "function") {
-      try {
-        await this.lark.updateCardMessage({
-          messageId: target.botNotifyMessageId,
-          card: buildResolvedDraftCard(
-            superseded,
-            `已按要求重写并推送新草稿（${created.draft.draftId}），本旧草稿已自动作废。`,
-          ),
-        });
-      } catch (err) {
-        this.logger.warn("Failed to grey out replaced draft card in-place", {
-          draftId: target.draftId,
-          messageId: target.botNotifyMessageId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    return {
-      ok: true,
-      draft: created.draft,
-      message: `已按要求重写发给 ${target.senderName} 的回复草稿（新卡片已推送，旧草稿 ${target.draftId} 已自动作废）。`,
-    };
   }
 
   /**

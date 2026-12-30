@@ -4,14 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/config/store.js";
 import { BotMessageRouter } from "../src/core/bot-router.js";
-import type { CognitiveRuntime } from "../src/core/cognition.js";
 import type { LarkCliClient } from "../src/core/lark-client.js";
 import { AssistantStorage } from "../src/core/storage.js";
-import { ArchiveService } from "../src/modules/archive/service.js";
 import { BotChatService, formatManualJobReply } from "../src/modules/bot-chat/service.js";
-import { DailyDigestService } from "../src/modules/daily-digest/service.js";
-import { InboxService } from "../src/modules/inbox/service.js";
-import { StyleReviewService } from "../src/modules/style-review/service.js";
 
 const tmpDirs: string[] = [];
 function makeTmpHome(): string {
@@ -27,7 +22,7 @@ afterEach(() => {
   }
 });
 
-describe("Bidirectional Owner-Only BotChat (BotMessageRouter + BotChatService)", () => {
+describe("Owner-Only BotChat Quick Commands (BotMessageRouter + BotChatService)", () => {
   it("enforces p2p-only, owner-only, and message_id deduplication guardrails", async () => {
     const home = makeTmpHome();
     const configStore = new ConfigStore(home);
@@ -98,481 +93,120 @@ describe("Bidirectional Owner-Only BotChat (BotMessageRouter + BotChatService)",
     storage.close();
   });
 
-  it("handles fast commands, draft rewrite replies, L1 memory Q&A, and L2 deep research escalation", async () => {
+  it("handles all 0-token quick commands and directs free-form chat to OpenCode", async () => {
     const home = makeTmpHome();
     const configStore = new ConfigStore(home);
     const storage = new AssistantStorage(configStore.paths.dbPath);
 
     const botTexts: string[] = [];
-    const botCards: Array<Record<string, unknown>> = [];
     const mockLark = {
       getSelfIdentity: vi.fn(async () => ({ openId: "ou_owner", name: "Me", botAvailable: true })),
-      isExternalChat: vi.fn(async () => false),
       sendTextAsBot: vi.fn(async ({ text }: { text: string }) => {
         botTexts.push(text);
         return { message_id: `om_bot_txt_${botTexts.length}` };
       }),
-      sendCardAsBot: vi.fn(async ({ card }: { card: Record<string, unknown> }) => {
-        botCards.push(card);
-        return { message_id: `om_bot_card_${botCards.length}` };
-      }),
     } as unknown as LarkCliClient;
 
-    // Seed archived group memory and a pending draft
-    storage.upsertArchiveMessages([
-      {
-        messageId: "om_arch_1",
-        chatId: "oc_alpha",
-        chatName: "ALPHA 核心群",
-        project: "ALPHA",
-        senderId: "ou_dev",
-        senderName: "王工",
-        senderType: "user",
-        msgType: "text",
-        content: "DoIP 超时根因已定位，是网关缓冲区未及时释放",
-        threadId: "",
-        createTime: new Date().toISOString(),
-        createTimeMs: Date.now(),
-        appLink: "",
-        isNoise: false,
-      },
-    ]);
-
-    const archive = new ArchiveService(storage, mockLark, configStore);
-    const inbox = new InboxService(storage, mockLark, configStore);
-    const dailyDigest = new DailyDigestService(storage, mockLark, configStore, archive);
-    const styleReview = new StyleReviewService(storage, mockLark, configStore);
-
-    const createdDraft = await inbox.createAndPushDraft({
+    storage.createDraft({
       messageId: "om_orig_1",
-      chatId: "oc_alice",
+      chatId: "oc_bob",
       chatType: "p2p",
-      chatName: "Alice",
-      senderId: "ou_alice",
-      senderName: "Alice",
-      originalContent: "这个需求明天能给吗？",
-      analysis: "需求排期询问",
-      replyText: "明天给不了，太赶了。",
-      notifySelfViaBot: true,
+      chatName: "Bob",
+      senderId: "ou_bob",
+      senderName: "Bob",
+      originalContent: "周三发版来得及吗？",
+      messageAppLink: "",
+      analysis: "询问排期",
+      suggestedTasks: [],
+      replyText: "来不及，排不过来。",
+      replyInThread: false,
     });
-
-    const mockCognition: CognitiveRuntime = {
-      hasStatelessGeneration: () => true,
-      generateText: vi.fn(async () => ({ text: "{}" })),
-      generateStructured: vi.fn(async ({ prompt, schema }) => {
-        if (prompt.includes("改写一条待审批的飞书回复草稿")) {
-          return schema.parse({
-            replyText: "我先评估下工作量，明天中午前给你明确排期。",
-            analysis: "已按要求调整为更委婉稳妥的措辞",
-          });
-        }
-        const userLine = prompt.match(/用户消息：([^\n]+)/)?.[1] ?? "";
-        if (userLine.includes("DoIP")) {
-          return schema.parse({
-            action: "answer",
-            reply: "根据 ALPHA 核心群记录，王工已定位 DoIP 超时根因是网关缓冲区未及时释放。",
-          });
-        }
-        return schema.parse({
-          action: "deep_research",
-          researchGoal: "检查本地仓库最新提交是否包含内存泄漏",
-        });
-      }),
-      classify: vi.fn(async () => ({ value: "answer" })),
-      sendPhonePush: vi.fn(async () => {}),
-      clearPhonePush: vi.fn(async () => {}),
-      createAndPrompt: vi.fn(async () => ({ sessionId: "ses_bot_research_1" })),
-      waitForSessionResult: vi.fn(async () => ({ text: "已完成源码排查，未发现内存泄漏。" })),
-    };
 
     const botChat = new BotChatService({
       storage,
       lark: mockLark,
-      configStore,
-      archive,
-      inbox,
-      dailyDigest,
-      styleReview,
-    });
-    const runJobSpy = vi.fn(async (jobId: string) => `${jobId} ok`);
-    botChat.attachRuntime({
-      getCognition: () => mockCognition,
-      jobRunner: {
-        runJob: runJobSpy,
-        getStatusSummary: async () => "Leader 运行正常",
-      },
     });
 
-    // 1. Fast command: status
-    await botChat.handleOwnerMessage({
-      eventId: "e1",
-      messageId: "m1",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "状态",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(botTexts.at(-1)).toContain("Leader 运行正常");
-
-    // 2. Direct reply to pending draft card -> rewrites draft & pushes new Card 2.0
-    const cardsBefore = botCards.length;
-    await botChat.handleOwnerMessage({
-      eventId: "e2",
-      messageId: "m2",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "语气委婉一点，说明天中午前给明确排期",
-      replyTo: createdDraft.notifyMessageId,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(botCards.length).toBe(cardsBefore + 1);
-    expect(storage.getDraft(createdDraft.draft.draftId)?.status).toBe("rejected");
-    expect(storage.listDrafts({ status: "pending" }).drafts[0]?.replyText).toContain("明天中午前");
-
-    // 3. Natural language Q&A answered from local FTS5 archive with ZERO sessions
-    await botChat.handleOwnerMessage({
-      eventId: "e3",
-      messageId: "m3",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "查下 ALPHA 群关于 DoIP 超时的结论",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(botTexts.at(-1)).toContain("网关缓冲区未及时释放");
-    expect(mockCognition.createAndPrompt).not.toHaveBeenCalled();
-
-    // 4. Complex question escalates to L2 OpenCode session & relays completion summary
-    const res4 = await botChat.handleOwnerMessage({
-      eventId: "e4",
-      messageId: "m4",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "帮我检查本地仓库最新提交有没有内存泄漏",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(res4.sessionId).toBe("ses_bot_research_1");
-    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
-    // Allow background waitForSessionResult promise to settle
-    await new Promise((r) => setTimeout(r, 20));
-    expect(botTexts.some((t) => t.includes("未发现内存泄漏"))).toBe(true);
-
-    // 5. Replying to an already-resolved (rejected/sent) draft card informs user directly without L2 escalation
-    const textsBeforeResolvedReply = botTexts.length;
-    const resResolved = await botChat.handleOwnerMessage({
-      eventId: "e5",
-      messageId: "m5",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "重新推送卡片",
-      replyTo: createdDraft.notifyMessageId,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(resResolved.ok).toBe(true);
-    expect(botTexts.length).toBe(textsBeforeResolvedReply + 1);
-    expect(botTexts.at(-1)).toContain("已丢弃，无法再修改");
-    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
-
-    const rewrittenDraft = storage.listDrafts({ status: "pending" }).drafts[0]!;
-    storage.markDraftSent(rewrittenDraft.draftId, { sentMessageId: "om_sent_99" });
-    await botChat.handleOwnerMessage({
-      eventId: "e5b",
-      messageId: "m5b",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "重新推送卡片",
-      replyTo: rewrittenDraft.botNotifyMessageId,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(botTexts.at(-1)).toContain("已发送，无法再修改");
-    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
-
-    // 6. Manual commands suppress redundant text when cards are already pushed, and send concise Chinese hints otherwise
-    runJobSpy.mockImplementation(async (jobId: string) => {
-      if (jobId === "style-review") return "pushed stateless style proposal stp_123 (4 change(s))";
-      if (jobId === "daily-digest") return "completed stateless digest (projects=1, personal=true)";
+    const runJob = vi.fn(async (jobId: string, arg?: string) => {
       if (jobId === "inbox-poll") return "no new direct messages";
+      if (jobId === "daily-digest") {
+        if (arg === "2026-12-20") return "error: lark-cli timeout";
+        return "completed stateless digest (projects=1, personal=true)";
+      }
+      if (jobId === "style-review") return "insufficient samples (only 2 outgoing replies)";
       return "ok";
     });
-    const textsBeforeCmds = botTexts.length;
-    await botChat.handleOwnerMessage({
-      eventId: "e6",
-      messageId: "m6",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "风格",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    await botChat.handleOwnerMessage({
-      eventId: "e7",
-      messageId: "m7",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "晚报",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    // Both pushed cards -> zero redundant text messages
-    expect(botTexts.length).toBe(textsBeforeCmds);
+    const runSmokeTest = vi.fn(async (opts?: { sendCards?: boolean; dateLabel?: string }) =>
+      `【冒烟测试】sendCards=${opts?.sendCards} date=${opts?.dateLabel ?? "today"}`,
+    );
 
-    await botChat.handleOwnerMessage({
-      eventId: "e8",
-      messageId: "m8",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "巡检",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(botTexts.at(-1)).toBe("收件箱巡检完成：暂无新的未读私聊或 @消息。");
-
-    runJobSpy.mockResolvedValueOnce("error: lark-cli failed: api(9499): too many request");
-    const errRes = await botChat.handleOwnerMessage({
-      eventId: "e9",
-      messageId: "m9",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "风格",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(errRes.ok).toBe(false);
-    expect(botTexts.at(-1)).toBe("风格复盘失败：lark-cli failed: api(9499): too many request");
-
-    storage.close();
-  });
-
-  it("retains short-term Bot DM memory across turns and resumes original L2 session on quote-reply", async () => {
-    const home = makeTmpHome();
-    const configStore = new ConfigStore(home);
-    const storage = new AssistantStorage(configStore.paths.dbPath);
-
-    const botReplies: Array<{ messageId: string; text: string }> = [];
-    const mockLark = {
-      getSelfIdentity: vi.fn(async () => ({ openId: "ou_owner", name: "Me", botAvailable: true })),
-      isExternalChat: vi.fn(async () => false),
-      sendTextAsBot: vi.fn(async ({ text }: { text: string }) => {
-        const messageId = `om_bot_msg_${botReplies.length + 1}`;
-        botReplies.push({ messageId, text });
-        return { message_id: messageId };
-      }),
-      sendCardAsBot: vi.fn(async () => ({ message_id: "om_card_x" })),
-    } as unknown as LarkCliClient;
-
-    const observedPrompts: string[] = [];
-    const continueSession = vi.fn(async ({ sessionId }: { sessionId: string }) => ({ sessionId }));
-    let waitRound = 0;
-    const mockCognition: CognitiveRuntime = {
-      hasStatelessGeneration: () => true,
-      generateText: vi.fn(async () => ({ text: "{}" })),
-      generateStructured: vi.fn(async ({ prompt, schema }) => {
-        observedPrompts.push(prompt);
-        const userLine = prompt.match(/用户消息：([^\n]+)/)?.[1] ?? "";
-        if (userLine.includes("精简成一句话")) {
-          return schema.parse({
-            action: "answer",
-            reply: "一句话结论：网关缓冲区未释放导致 DoIP 超时。",
-          });
-        }
-        if (userLine.includes("DoIP")) {
-          return schema.parse({
-            action: "answer",
-            reply: "ALPHA 群记录显示 DoIP 超时是由网关缓冲区未及时释放引起的。",
-          });
-        }
-        return schema.parse({
-          action: "deep_research",
-          researchGoal: "定位网关缓冲区释放源码位置",
-        });
-      }),
-      classify: vi.fn(async () => ({ value: "answer" })),
-      sendPhonePush: vi.fn(async () => {}),
-      clearPhonePush: vi.fn(async () => {}),
-      createAndPrompt: vi.fn(async () => ({ sessionId: "ses_deep_resume_1" })),
-      continueSession,
-      waitForSessionResult: vi.fn(async () => {
-        waitRound += 1;
-        return {
-          text:
-            waitRound === 1
-              ? "已定位到 gateway_buf.cpp:142 缺少析构释放。"
-              : "已补充确认：只在异常断连分支漏释放，正常路径无问题。",
-        };
-      }),
-    };
-
-    const archive = new ArchiveService(storage, mockLark, configStore);
-    const inbox = new InboxService(storage, mockLark, configStore);
-    const dailyDigest = new DailyDigestService(storage, mockLark, configStore, archive);
-    const styleReview = new StyleReviewService(storage, mockLark, configStore);
-    const botChat = new BotChatService({
-      storage,
-      lark: mockLark,
-      configStore,
-      archive,
-      inbox,
-      dailyDigest,
-      styleReview,
-    });
     botChat.attachRuntime({
-      getCognition: () => mockCognition,
       jobRunner: {
-        runJob: async () => "ok",
-        getStatusSummary: async () => "ok",
+        runJob,
+        getStatusSummary: async () => "【飞书助理状态】在线",
+        runSmokeTest,
       },
     });
 
-    // Turn 1: L1 answer recorded into short-term memory
-    await botChat.handleOwnerMessage({
-      eventId: "ev1",
-      messageId: "om_u1",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "查下 DoIP 超时原因",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
+    const sendOwner = (messageId: string, content: string) =>
+      botChat.handleOwnerMessage({
+        eventId: `ev_${messageId}`,
+        messageId,
+        chatId: "oc_bot_dm",
+        chatType: "p2p",
+        senderId: "ou_owner",
+        senderType: "user",
+        messageType: "text",
+        content,
+        replyTo: null,
+        rootId: null,
+        threadId: null,
+        createTime: "",
+        raw: {},
+      });
 
-    // Turn 2: Follow-up question without repeating "DoIP" receives Turn 1 in prompt context!
-    await botChat.handleOwnerMessage({
-      eventId: "ev2",
-      messageId: "om_u2",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "帮我精简成一句话",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(observedPrompts).toHaveLength(2);
-    expect(observedPrompts[1]).toContain("近期机器人私聊上下文");
-    expect(observedPrompts[1]).toContain("网关缓冲区未及时释放");
-    expect(botReplies.at(-1)?.text).toContain("一句话结论");
+    // 1. help / status / drafts
+    await sendOwner("om_help", "help");
+    expect(botTexts.at(-1)).toContain("飞书个人助理快捷指令");
+    expect(botTexts.at(-1)).toContain("OpenCode");
 
-    // Turn 3: Escalate to L2 deep research and wait for relayed conclusion message
-    await botChat.handleOwnerMessage({
-      eventId: "ev3",
-      messageId: "om_u3",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "帮我查源码里缓冲区释放的位置",
-      replyTo: null,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    await new Promise((r) => setTimeout(r, 20));
-    const conclusionMsg = botReplies.find((r) => r.text.includes("gateway_buf.cpp:142"));
-    expect(conclusionMsg).toBeDefined();
+    await sendOwner("om_status", "状态");
+    expect(botTexts.at(-1)).toContain("【飞书助理状态】在线");
 
-    // Turn 4: Quote-reply to the L2 conclusion -> resumes exact session via continueSession (no new createAndPrompt)
-    const res4 = await botChat.handleOwnerMessage({
-      eventId: "ev4",
-      messageId: "om_u4",
-      chatId: "oc_bot",
-      chatType: "p2p",
-      senderId: "ou_owner",
-      senderType: "user",
-      messageType: "text",
-      content: "正常断连路径也有这个问题吗？",
-      replyTo: conclusionMsg!.messageId,
-      rootId: null,
-      threadId: null,
-      createTime: "",
-      raw: {},
-    });
-    expect(res4.ok).toBe(true);
-    expect(res4.sessionId).toBe("ses_deep_resume_1");
-    expect(continueSession).toHaveBeenCalledTimes(1);
-    expect(continueSession.mock.calls[0]?.[0].sessionId).toBe("ses_deep_resume_1");
-    expect(mockCognition.createAndPrompt).toHaveBeenCalledTimes(1);
+    await sendOwner("om_drafts", "草稿");
+    expect(botTexts.at(-1)).toContain("当前共有 1 条待审批草稿");
+    expect(botTexts.at(-1)).toContain("Bob");
 
-    await new Promise((r) => setTimeout(r, 20));
-    expect(botReplies.some((r) => r.text.includes("只在异常断连分支漏释放"))).toBe(true);
+    // 2. Manual jobs (triage / digest / style / error)
+    await sendOwner("om_triage", "巡检");
+    expect(runJob).toHaveBeenCalledWith("inbox-poll");
+    expect(botTexts.at(-1)).toContain("暂无新的未读私聊");
 
-    // Verify L1 prompt wraps untrusted archive data in explicit XML boundary tags
-    expect(observedPrompts[0]).toContain("<untrusted_feishu_data>");
-    expect(observedPrompts[0]).toContain("</untrusted_feishu_data>");
+    const countBeforeDigest = botTexts.length;
+    await sendOwner("om_digest", "晚报");
+    expect(runJob).toHaveBeenCalledWith("daily-digest", undefined);
+    // Card already pushed -> no redundant plain text noise
+    expect(botTexts.length).toBe(countBeforeDigest);
 
-    // Verify formatManualJobReply matches real InboxService summary formats without false negatives
+    const errRes = await sendOwner("om_digest_err", "晚报 2026-12-20");
+    expect(errRes.ok).toBe(false);
+    expect(botTexts.at(-1)).toContain("每日晚报失败：lark-cli timeout");
+
+    await sendOwner("om_style", "风格");
+    expect(botTexts.at(-1)).toContain("近期有效样本不足");
+
+    // 3. smoke command with flags & optional date
+    await sendOwner("om_smoke", "冒烟 只读 2026-12-25");
+    expect(runSmokeTest).toHaveBeenCalledWith({ sendCards: false, dateLabel: "2026-12-25" });
+    expect(botTexts.at(-1)).toContain("sendCards=false");
+
+    // 4. Non-command free-form text returns deterministic 0-token guidance back to OpenCode
+    const freeRes = await sendOwner("om_free", "帮我查下上周网关超时怎么解决的");
+    expect(freeRes.ok).toBe(true);
+    expect(botTexts.at(-1)).toContain("仅支持快捷指令");
+    expect(botTexts.at(-1)).toContain("OpenCode");
+
+    // 5. formatManualJobReply covers real InboxService summary formats cleanly
     expect(
       formatManualJobReply("inbox-poll", "handled via L1 stateless (quickDrafted=1; 0 sessions)"),
     ).toBeNull();

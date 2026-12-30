@@ -86,8 +86,10 @@ export interface ArchivedChatMessage {
 
 export interface SearchArchiveParams {
   query?: string;
+  queries?: string[];
   project?: string;
   chatId?: string;
+  sender?: string;
   sinceIso?: string;
   untilIso?: string;
   includeNoise?: boolean;
@@ -150,15 +152,48 @@ export interface ProjectBriefRow {
   updatedAt: string;
 }
 
-export interface BotChatTurnRecord {
-  id: number;
-  role: "user" | "assistant";
-  content: string;
-  feishuMessageId: string | null;
-  sessionId: string | null;
-  createdAt: string;
-  createdAtMs: number;
+export interface ArchiveContextWindowOptions {
+  /** Number of neighboring messages before and after each anchor (default 2, max 5) */
+  windowSize?: number;
+  /** Maximum time distance in minutes around each anchor (default 30) */
+  maxMinutes?: number;
+  /** Maximum anchor messages to expand (default 5) */
+  maxAnchors?: number;
+  /** Include low-signal noise messages in context (default false) */
+  includeNoise?: boolean;
+  /** Message IDs to exclude from returned context */
+  excludeMessageIds?: Iterable<string>;
 }
+
+const ARCHIVE_FTS_SCHEMA_SQL = `
+CREATE VIRTUAL TABLE IF NOT EXISTS chat_archive_fts USING fts5(
+  message_id UNINDEXED,
+  chat_name,
+  project,
+  sender_name,
+  content,
+  content='chat_archive_messages',
+  content_rowid='rowid',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_archive_ai AFTER INSERT ON chat_archive_messages BEGIN
+  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
+  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_archive_ad AFTER DELETE ON chat_archive_messages BEGIN
+  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
+  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_archive_au AFTER UPDATE ON chat_archive_messages BEGIN
+  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
+  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
+  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
+  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
+END;
+`;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS kv_state (
@@ -246,32 +281,7 @@ CREATE INDEX IF NOT EXISTS idx_archive_chat_time ON chat_archive_messages(chat_i
 CREATE INDEX IF NOT EXISTS idx_archive_project_time ON chat_archive_messages(project, create_time_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_archive_reply_to ON chat_archive_messages(reply_to);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS chat_archive_fts USING fts5(
-  message_id UNINDEXED,
-  chat_name,
-  project,
-  sender_name,
-  content,
-  content='chat_archive_messages',
-  content_rowid='rowid'
-);
-
-CREATE TRIGGER IF NOT EXISTS trg_archive_ai AFTER INSERT ON chat_archive_messages BEGIN
-  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
-  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_archive_ad AFTER DELETE ON chat_archive_messages BEGIN
-  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
-  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_archive_au AFTER UPDATE ON chat_archive_messages BEGIN
-  INSERT INTO chat_archive_fts(chat_archive_fts, rowid, message_id, chat_name, project, sender_name, content)
-  VALUES ('delete', old.rowid, old.message_id, old.chat_name, old.project, old.sender_name, old.content);
-  INSERT INTO chat_archive_fts(rowid, message_id, chat_name, project, sender_name, content)
-  VALUES (new.rowid, new.message_id, new.chat_name, new.project, new.sender_name, new.content);
-END;
+${ARCHIVE_FTS_SCHEMA_SQL}
 
 CREATE TABLE IF NOT EXISTS chat_sync_cursors (
   chat_id TEXT PRIMARY KEY,
@@ -315,19 +325,6 @@ CREATE TABLE IF NOT EXISTS job_runs (
   consecutive_errors INTEGER NOT NULL DEFAULT 0,
   run_count INTEGER NOT NULL DEFAULT 0
 );
-
-CREATE TABLE IF NOT EXISTS bot_chat_turns (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  role TEXT NOT NULL,
-  content TEXT NOT NULL,
-  feishu_message_id TEXT,
-  session_id TEXT,
-  created_at TEXT NOT NULL,
-  created_at_ms INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_bot_chat_turns_time ON bot_chat_turns(created_at_ms DESC);
-CREATE INDEX IF NOT EXISTS idx_bot_chat_turns_msg ON bot_chat_turns(feishu_message_id);
 `;
 
 function rowToDraft(row: Record<string, unknown>): DraftRecord {
@@ -369,13 +366,44 @@ function rowToDraft(row: Record<string, unknown>): DraftRecord {
   };
 }
 
-function buildFtsQuery(raw: string): string {
+function rowToArchivedMessage(r: Record<string, unknown>): ArchivedChatMessage {
+  return {
+    messageId: String(r.message_id),
+    chatId: String(r.chat_id),
+    chatName: String(r.chat_name),
+    project: String(r.project ?? ""),
+    senderId: String(r.sender_id),
+    senderName: String(r.sender_name),
+    senderType: String(r.sender_type ?? "user"),
+    msgType: String(r.msg_type ?? "text"),
+    createTime: String(r.create_time),
+    createTimeMs: Number(r.create_time_ms ?? 0),
+    threadId: r.thread_id ? String(r.thread_id) : null,
+    replyTo: r.reply_to ? String(r.reply_to) : null,
+    content: String(r.content ?? ""),
+    appLink: String(r.app_link ?? ""),
+    isNoise: Boolean(r.is_noise),
+    ingestedAt: String(r.ingested_at ?? ""),
+  };
+}
+
+/**
+ * Build an FTS5 trigram MATCH expression when every whitespace-separated term has
+ * length >= 3 (FTS5 trigram cannot index 1–2 char terms). Returns `null` when any
+ * term is shorter than 3 chars so callers route directly to `LIKE`.
+ */
+function escapeLikePattern(token: string): string {
+  return token.replace(/[\\%_]/g, "\\$&");
+}
+
+function buildTrigramFtsQuery(raw: string): string | null {
   const tokens = raw
     .trim()
     .split(/\s+/)
-    .map((t) => t.replace(/["'*^():-]/g, "").trim())
+    .map((t) => t.replace(/"/g, "").trim())
     .filter(Boolean);
-  if (tokens.length === 0) return "";
+  if (tokens.length === 0) return null;
+  if (tokens.some((t) => Array.from(t).length < 3)) return null;
   return tokens.map((t) => `"${t}"`).join(" AND ");
 }
 
@@ -387,6 +415,26 @@ export class AssistantStorage {
     this.dbPath = dbPath;
     this.db = openSqliteDatabase(dbPath);
     this.db.exec(SCHEMA_SQL);
+    this.ensureArchiveFtsTrigram();
+  }
+
+  private ensureArchiveFtsTrigram(): void {
+    const row = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
+      .get<{ sql: string }>();
+    if (!row?.sql || /tokenize\s*=\s*['"]?trigram/i.test(row.sql)) {
+      return;
+    }
+    this.db.transaction(() => {
+      this.db.exec(`
+        DROP TRIGGER IF EXISTS trg_archive_ai;
+        DROP TRIGGER IF EXISTS trg_archive_ad;
+        DROP TRIGGER IF EXISTS trg_archive_au;
+        DROP TABLE IF EXISTS chat_archive_fts;
+      `);
+      this.db.exec(ARCHIVE_FTS_SCHEMA_SQL);
+      this.db.exec("INSERT INTO chat_archive_fts(chat_archive_fts) VALUES('rebuild');");
+    });
   }
 
   close(): void {
@@ -774,6 +822,10 @@ export class AssistantStorage {
       clauses.push("m.chat_id = ?");
       bind.push(params.chatId);
     }
+    if (params.sender?.trim()) {
+      clauses.push("m.sender_name LIKE ? ESCAPE '\\'");
+      bind.push(`%${escapeLikePattern(params.sender.trim())}%`);
+    }
     if (params.sinceIso) {
       const ms = Date.parse(params.sinceIso);
       if (!Number.isNaN(ms)) {
@@ -789,28 +841,8 @@ export class AssistantStorage {
       }
     }
 
-    const mapRow = (r: Record<string, unknown>): ArchivedChatMessage => ({
-      messageId: String(r.message_id),
-      chatId: String(r.chat_id),
-      chatName: String(r.chat_name),
-      project: String(r.project ?? ""),
-      senderId: String(r.sender_id),
-      senderName: String(r.sender_name),
-      senderType: String(r.sender_type ?? "user"),
-      msgType: String(r.msg_type ?? "text"),
-      createTime: String(r.create_time),
-      createTimeMs: Number(r.create_time_ms ?? 0),
-      threadId: r.thread_id ? String(r.thread_id) : null,
-      replyTo: r.reply_to ? String(r.reply_to) : null,
-      content: String(r.content ?? ""),
-      appLink: String(r.app_link ?? ""),
-      isNoise: Boolean(r.is_noise),
-      ingestedAt: String(r.ingested_at ?? ""),
-    });
-
-    const queryText = params.query?.trim() ?? "";
-    if (queryText) {
-      const ftsQuery = buildFtsQuery(queryText);
+    const runSingleQuery = (queryText: string, perQueryLimit: number): ArchivedChatMessage[] => {
+      const ftsQuery = buildTrigramFtsQuery(queryText);
       if (ftsQuery) {
         const whereSql = clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "";
         try {
@@ -820,31 +852,28 @@ export class AssistantStorage {
                FROM chat_archive_fts f
                JOIN chat_archive_messages m ON m.rowid = f.rowid
                WHERE chat_archive_fts MATCH ? ${whereSql}
-               ORDER BY m.create_time_ms DESC
+               ORDER BY bm25(chat_archive_fts) ASC, m.create_time_ms DESC
                LIMIT ?`,
             )
-            .all<Record<string, unknown>>(ftsQuery, ...bind, limit);
-          if (ftsRows.length > 0) {
-            return ftsRows.map(mapRow);
-          }
+            .all<Record<string, unknown>>(ftsQuery, ...bind, perQueryLimit);
+          return ftsRows.map(rowToArchivedMessage);
         } catch {
-          // Fall back to LIKE for CJK substrings or special characters
+          // Fall back to LIKE if FTS5 rejects special syntax
         }
       }
 
-      // LIKE fallback (handles CJK substrings & multi-keyword queries cleanly)
+      // Direct LIKE path for 1–2 char tokens (e.g. short CJK terms like "诊断" or "PR") or FTS syntax fallback
       const tokens = queryText
         .split(/\s+/)
         .map((t) => t.trim())
         .filter(Boolean);
-      const escapeLike = (token: string) => token.replace(/[\\%_]/g, "\\$&");
       const likeClauses = [...clauses];
       const likeBind: SqlValue[] = [...bind];
       for (const token of tokens) {
         likeClauses.push(
           "(m.content LIKE ? ESCAPE '\\' OR m.sender_name LIKE ? ESCAPE '\\' OR m.chat_name LIKE ? ESCAPE '\\')",
         );
-        const pattern = `%${escapeLike(token)}%`;
+        const pattern = `%${escapeLikePattern(token)}%`;
         likeBind.push(pattern, pattern, pattern);
       }
       const likeRows = this.db
@@ -855,8 +884,44 @@ export class AssistantStorage {
            ORDER BY m.create_time_ms DESC
            LIMIT ?`,
         )
-        .all<Record<string, unknown>>(...likeBind, limit);
-      return likeRows.map(mapRow);
+        .all<Record<string, unknown>>(...likeBind, perQueryLimit);
+      return likeRows.map(rowToArchivedMessage);
+    };
+
+    const queryList = Array.from(
+      new Set(
+        [params.query ?? "", ...(params.queries ?? [])]
+          .map((q) => q.trim())
+          .filter(Boolean),
+      ),
+    ).slice(0, 5);
+
+    if (queryList.length === 1) {
+      return runSingleQuery(queryList[0]!, limit);
+    }
+
+    if (queryList.length > 1) {
+      // Interleave per-alias results by rank so one high-frequency alias cannot crowd out others
+      const lists = queryList.map((q) => runSingleQuery(q, limit));
+      const seen = new Set<string>();
+      const merged: ArchivedChatMessage[] = [];
+      let rank = 0;
+      while (merged.length < limit) {
+        let progressed = false;
+        for (const list of lists) {
+          if (rank >= list.length) continue;
+          progressed = true;
+          const item = list[rank]!;
+          if (!seen.has(item.messageId)) {
+            seen.add(item.messageId);
+            merged.push(item);
+            if (merged.length >= limit) break;
+          }
+        }
+        if (!progressed) break;
+        rank += 1;
+      }
+      return merged;
     }
 
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -869,7 +934,7 @@ export class AssistantStorage {
          LIMIT ?`,
       )
       .all<Record<string, unknown>>(...bind, limit);
-    return rows.map(mapRow);
+    return rows.map(rowToArchivedMessage);
   }
 
   getArchiveMessagesByIds(messageIds: string[]): ArchivedChatMessage[] {
@@ -883,24 +948,84 @@ export class AssistantStorage {
          ORDER BY create_time_ms ASC`,
       )
       .all<Record<string, unknown>>(...unique);
-    return rows.map((r) => ({
-      messageId: String(r.message_id),
-      chatId: String(r.chat_id),
-      chatName: String(r.chat_name),
-      project: String(r.project ?? ""),
-      senderId: String(r.sender_id),
-      senderName: String(r.sender_name),
-      senderType: String(r.sender_type ?? "user"),
-      msgType: String(r.msg_type ?? "text"),
-      createTime: String(r.create_time),
-      createTimeMs: Number(r.create_time_ms ?? 0),
-      threadId: r.thread_id ? String(r.thread_id) : null,
-      replyTo: r.reply_to ? String(r.reply_to) : null,
-      content: String(r.content ?? ""),
-      appLink: String(r.app_link ?? ""),
-      isNoise: Boolean(r.is_noise),
-      ingestedAt: String(r.ingested_at ?? ""),
-    }));
+    return rows.map(rowToArchivedMessage);
+  }
+
+  /**
+   * Fetch neighboring messages before and after the top anchor hits in the same chat
+   * within `±maxMinutes`, using `idx_archive_chat_time(chat_id, create_time_ms DESC)`.
+   */
+  getArchiveContextWindow(
+    anchors: ArchivedChatMessage[],
+    opts?: ArchiveContextWindowOptions,
+  ): ArchivedChatMessage[] {
+    const windowSize = Math.min(Math.max(Math.trunc(opts?.windowSize ?? 2), 0), 5);
+    if (windowSize === 0 || anchors.length === 0) return [];
+
+    const maxMinutes = Math.max(1, opts?.maxMinutes ?? 30);
+    const maxAnchors = Math.min(Math.max(Math.trunc(opts?.maxAnchors ?? 5), 1), 20);
+    const windowMs = maxMinutes * 60 * 1000;
+    const noiseClause = opts?.includeNoise ? "" : "AND is_noise = 0";
+
+    const excluded = new Set<string>();
+    for (const id of opts?.excludeMessageIds ?? []) {
+      const clean = id.trim();
+      if (clean) excluded.add(clean);
+    }
+    for (const a of anchors) {
+      if (a.messageId) excluded.add(a.messageId);
+    }
+
+    const beforeStmt = this.db.prepare(
+      `SELECT * FROM chat_archive_messages
+       WHERE chat_id = ? AND create_time_ms <= ? AND create_time_ms >= ? AND message_id != ? ${noiseClause}
+       ORDER BY create_time_ms DESC, message_id DESC
+       LIMIT ?`,
+    );
+    const afterStmt = this.db.prepare(
+      `SELECT * FROM chat_archive_messages
+       WHERE chat_id = ? AND create_time_ms >= ? AND create_time_ms <= ? AND message_id != ? ${noiseClause}
+       ORDER BY create_time_ms ASC, message_id ASC
+       LIMIT ?`,
+    );
+
+    const collected = new Map<string, ArchivedChatMessage>();
+    let expanded = 0;
+    for (const anchor of anchors) {
+      if (expanded >= maxAnchors) break;
+      if (!anchor.chatId || anchor.createTimeMs <= 0) continue;
+      expanded += 1;
+
+      const minMs = Math.max(1, anchor.createTimeMs - windowMs);
+      const maxMs = anchor.createTimeMs + windowMs;
+
+      const beforeRows = beforeStmt.all<Record<string, unknown>>(
+        anchor.chatId,
+        anchor.createTimeMs,
+        minMs,
+        anchor.messageId,
+        windowSize,
+      );
+      const afterRows = afterStmt.all<Record<string, unknown>>(
+        anchor.chatId,
+        anchor.createTimeMs,
+        maxMs,
+        anchor.messageId,
+        windowSize,
+      );
+
+      for (const row of [...beforeRows, ...afterRows]) {
+        const msg = rowToArchivedMessage(row);
+        if (excluded.has(msg.messageId) || collected.has(msg.messageId)) continue;
+        collected.set(msg.messageId, msg);
+      }
+    }
+
+    return Array.from(collected.values()).sort((a, b) => {
+      if (a.chatId !== b.chatId) return a.chatId.localeCompare(b.chatId);
+      if (a.createTimeMs !== b.createTimeMs) return a.createTimeMs - b.createTimeMs;
+      return a.messageId.localeCompare(b.messageId);
+    });
   }
 
   getUsedDatabaseBytes(): number {
@@ -946,11 +1071,15 @@ export class AssistantStorage {
            LIMIT ?
          )`,
       );
+      const optimizeStmt = this.db.prepare(
+        "INSERT INTO chat_archive_fts(chat_archive_fts) VALUES('optimize')",
+      );
       let totalDeleted = 0;
       while (this.getUsedDatabaseBytes() > maxDbBytes) {
         const res = deleteBatchStmt.run(cutoffMs, batchSize);
         if (res.changes === 0) break;
         totalDeleted += res.changes;
+        optimizeStmt.run();
       }
       return totalDeleted;
     }
@@ -958,6 +1087,9 @@ export class AssistantStorage {
     const res = this.db
       .prepare("DELETE FROM chat_archive_messages WHERE create_time_ms > 0 AND create_time_ms < ?")
       .run(cutoffMs);
+    if (res.changes > 0) {
+      this.db.exec("INSERT INTO chat_archive_fts(chat_archive_fts) VALUES('optimize');");
+    }
     return res.changes;
   }
 
@@ -1153,114 +1285,6 @@ export class AssistantStorage {
       consecutiveErrors: Number(r.consecutive_errors ?? 0),
       runCount: Number(r.run_count ?? 0),
     }));
-  }
-
-  // -------------------------------------------------------------------------
-  // Bot DM Short-Term Conversation Memory & Session Linkage
-  // -------------------------------------------------------------------------
-
-  appendBotChatTurn(params: {
-    role: "user" | "assistant";
-    content: string;
-    feishuMessageId?: string | null;
-    sessionId?: string | null;
-    nowMs?: number;
-    maxRetainedTurns?: number;
-  }): BotChatTurnRecord {
-    const nowMs = params.nowMs ?? Date.now();
-    const createdAt = new Date(nowMs).toISOString();
-    const trimmed = params.content.trim().slice(0, 4000);
-    const maxRetained = Math.max(20, params.maxRetainedTurns ?? 100);
-
-    const res = this.db
-      .prepare(
-        `INSERT INTO bot_chat_turns
-         (role, content, feishu_message_id, session_id, created_at, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        params.role,
-        trimmed,
-        params.feishuMessageId?.trim() || null,
-        params.sessionId?.trim() || null,
-        createdAt,
-        nowMs,
-      );
-
-    // Keep table bounded without extra maintenance jobs
-    this.db
-      .prepare(
-        `DELETE FROM bot_chat_turns
-         WHERE id NOT IN (
-           SELECT id FROM bot_chat_turns ORDER BY id DESC LIMIT ?
-         )`,
-      )
-      .run(maxRetained);
-
-    return {
-      id: Number(res.lastInsertRowid),
-      role: params.role,
-      content: trimmed,
-      feishuMessageId: params.feishuMessageId?.trim() || null,
-      sessionId: params.sessionId?.trim() || null,
-      createdAt,
-      createdAtMs: nowMs,
-    };
-  }
-
-  listRecentBotChatTurns(opts?: {
-    limit?: number;
-    maxAgeMinutes?: number;
-    nowMs?: number;
-  }): BotChatTurnRecord[] {
-    const limit = Math.max(1, Math.min(50, opts?.limit ?? 8));
-    const maxAgeMinutes = opts?.maxAgeMinutes ?? 30;
-    const nowMs = opts?.nowMs ?? Date.now();
-    const cutoffMs = maxAgeMinutes > 0 ? nowMs - maxAgeMinutes * 60 * 1000 : 0;
-
-    const rows = this.db
-      .prepare(
-        `SELECT id, role, content, feishu_message_id, session_id, created_at, created_at_ms
-         FROM bot_chat_turns
-         WHERE created_at_ms >= ?
-         ORDER BY id DESC
-         LIMIT ?`,
-      )
-      .all<Record<string, unknown>>(cutoffMs, limit);
-
-    return rows.reverse().map((r) => ({
-      id: Number(r.id),
-      role: r.role === "assistant" ? "assistant" : "user",
-      content: String(r.content ?? ""),
-      feishuMessageId: r.feishu_message_id ? String(r.feishu_message_id) : null,
-      sessionId: r.session_id ? String(r.session_id) : null,
-      createdAt: String(r.created_at),
-      createdAtMs: Number(r.created_at_ms ?? 0),
-    }));
-  }
-
-  getBotChatTurnByMessageId(feishuMessageId: string): BotChatTurnRecord | null {
-    const cleanId = feishuMessageId.trim();
-    if (!cleanId) return null;
-    const r = this.db
-      .prepare(
-        `SELECT id, role, content, feishu_message_id, session_id, created_at, created_at_ms
-         FROM bot_chat_turns
-         WHERE feishu_message_id = ?
-         ORDER BY id DESC
-         LIMIT 1`,
-      )
-      .get<Record<string, unknown>>(cleanId);
-    if (!r) return null;
-    return {
-      id: Number(r.id),
-      role: r.role === "assistant" ? "assistant" : "user",
-      content: String(r.content ?? ""),
-      feishuMessageId: r.feishu_message_id ? String(r.feishu_message_id) : null,
-      sessionId: r.session_id ? String(r.session_id) : null,
-      createdAt: String(r.created_at),
-      createdAtMs: Number(r.created_at_ms ?? 0),
-    };
   }
 
   getSummaryStats(): SummaryStats {

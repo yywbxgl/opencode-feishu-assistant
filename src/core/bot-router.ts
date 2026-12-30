@@ -25,7 +25,6 @@ export interface BotMessageHandleResult {
   ignored?: boolean;
   reason?: string;
   replyText?: string;
-  sessionId?: string | null;
 }
 
 export type BotMessageHandler = (

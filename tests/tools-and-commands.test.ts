@@ -61,12 +61,6 @@ function createFakeRuntime(homeDir: string, runner: LarkCommandRunner) {
   const botChat = new BotChatService({
     storage,
     lark,
-    configStore,
-    memoryFiles,
-    archive,
-    inbox,
-    dailyDigest,
-    styleReview,
     logger,
   });
   const smoke = new SmokeTestService(lark, { logger });
@@ -424,6 +418,22 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
         appLink: "",
         isNoise: false,
       },
+      {
+        messageId: "om_discussion_followup",
+        chatId: "oc_alpha",
+        chatName: "ALPHA 核心群",
+        project: "ALPHA",
+        senderId: "ou_qa",
+        senderName: "QA",
+        senderType: "user",
+        msgType: "text",
+        content: "已验证新包回归通过",
+        threadId: "",
+        createTime: "2026-12-27T09:05:00Z",
+        createTimeMs: Date.parse("2026-12-27T09:05:00Z"),
+        appLink: "",
+        isNoise: false,
+      },
     ]);
 
     const { ctx, tools } = createRegistrationContext();
@@ -460,15 +470,33 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     expect(fs.existsSync(String(dlRes.savedPath))).toBe(true);
     fs.rmSync(String(dlRes.workspaceDir), { recursive: true, force: true });
 
-    // 4. search_project_chat (FTS5 + reply_to referencedMessages)
+    // 4. search_project_chat (FTS5 trigram + queries aliases + sender/until_iso + localTime + reply_to + contextMessages)
     const searchRes = await invokeTool(tools, "search_project_chat", {
       project: "ALPHA",
       query: "网关超时",
     });
     expect(searchRes.total).toBe(1);
+    const primaryMsg = (searchRes.messages as Array<{ messageId: string; localTime?: string }>)[0];
+    expect(primaryMsg?.messageId).toBe("om_discussion_1");
+    expect(primaryMsg?.localTime).toMatch(/^2026-12-27 周日 17:00$/);
     expect((searchRes.referencedMessages as Array<{ messageId: string }>)[0]?.messageId).toBe(
       "om_ref_log",
     );
+    expect((searchRes.contextMessages as Array<{ messageId: string }>).map((m) => m.messageId)).toEqual([
+      "om_discussion_followup",
+    ]);
+
+    const aliasAndFilterRes = await invokeTool(tools, "search_project_chat", {
+      project: "ALPHA",
+      queries: ["网关超时", "回归通过"],
+      sender: "QA",
+      until_iso: "2026-12-27T09:10:00Z",
+      context_window: 0,
+    });
+    expect((aliasAndFilterRes.messages as Array<{ messageId: string }>).map((m) => m.messageId)).toEqual([
+      "om_discussion_followup",
+    ]);
+    expect(aliasAndFilterRes.contextMessages).toEqual([]);
 
     // 5. create_draft + list_drafts
     const draftRes = await invokeTool(

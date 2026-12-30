@@ -240,6 +240,325 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
     expect(kept.some((m) => m.messageId === "om_batch_079")).toBe(true);
   });
 
+  it("supports FTS5 trigram substring & BM25 ranking, routes <=2 char CJK to LIKE, and upgrades legacy unicode61 FTS tables", () => {
+    const storage = makeStorage();
+    const baseMs = Date.parse("2026-12-20T08:00:00Z");
+
+    storage.upsertArchiveMessages([
+      {
+        messageId: "om_1",
+        chatId: "oc_proj",
+        chatName: "Core Dev",
+        project: "ALPHA",
+        senderId: "ou_1",
+        senderName: "Alice",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs).toISOString(),
+        createTimeMs: baseMs,
+        threadId: null,
+        content: "排查诊断协议超时，已抓DoIP日志",
+        appLink: "",
+      },
+      {
+        messageId: "om_2",
+        chatId: "oc_proj",
+        chatName: "Core Dev",
+        project: "ALPHA",
+        senderId: "ou_2",
+        senderName: "Bob",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs + 60_000).toISOString(),
+        createTimeMs: baseMs + 60_000,
+        threadId: null,
+        content: "诊断协议 诊断协议 已经彻底修复诊断协议缓冲区泄漏",
+        appLink: "",
+      },
+      {
+        messageId: "om_3",
+        chatId: "oc_proj",
+        chatName: "Core Dev",
+        project: "ALPHA",
+        senderId: "ou_3",
+        senderName: "Carol",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs + 120_000).toISOString(),
+        createTimeMs: baseMs + 120_000,
+        threadId: null,
+        content: "排查 诊断协议 偶尔超时",
+        appLink: "",
+      },
+    ]);
+
+    // Verify FTS table uses trigram tokenizer
+    const schemaRow = storage.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
+      .get<{ sql: string }>();
+    expect(schemaRow?.sql).toMatch(/tokenize\s*=\s*['"]?trigram/i);
+
+    // >=3-char CJK substring matches ALL 3 messages (both contiguous Chinese and spaced) without truncating LIKE
+    const trigramHits = storage.searchArchiveMessages({ query: "诊断协议", project: "ALPHA" });
+    expect(trigramHits).toHaveLength(3);
+    // BM25 ranks om_2 (higher term frequency) ahead of om_3/om_1
+    expect(trigramHits[0]?.messageId).toBe("om_2");
+
+    // Case-insensitive >=3-char ASCII substring inside contiguous Chinese text
+    const asciiHits = storage.searchArchiveMessages({ query: "doip", project: "ALPHA" });
+    expect(asciiHits.map((m) => m.messageId)).toEqual(["om_1"]);
+
+    // 2-char CJK short term routes directly to LIKE (trigram alone would return 0)
+    const shortCjkHits = storage.searchArchiveMessages({ query: "超时", project: "ALPHA" });
+    expect(shortCjkHits.map((m) => m.messageId)).toEqual(["om_3", "om_1"]);
+
+    // Mixed length query (4-char + 2-char) routes to LIKE and matches both terms
+    const mixedHits = storage.searchArchiveMessages({ query: "诊断协议 日志", project: "ALPHA" });
+    expect(mixedHits.map((m) => m.messageId)).toEqual(["om_1"]);
+
+    // Simulate legacy unicode61 FTS5 table on disk and verify automatic upgrade + rebuild on reopen
+    storage.db.exec(`
+      DROP TRIGGER IF EXISTS trg_archive_ai;
+      DROP TRIGGER IF EXISTS trg_archive_ad;
+      DROP TRIGGER IF EXISTS trg_archive_au;
+      DROP TABLE IF EXISTS chat_archive_fts;
+      CREATE VIRTUAL TABLE chat_archive_fts USING fts5(
+        message_id UNINDEXED,
+        chat_name,
+        project,
+        sender_name,
+        content,
+        content='chat_archive_messages',
+        content_rowid='rowid'
+      );
+    `);
+    // Call internal migration via a fresh instance on a temp file or direct check
+    const legacyRow = storage.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
+      .get<{ sql: string }>();
+    expect(legacyRow?.sql).not.toMatch(/trigram/i);
+
+    (storage as unknown as { ensureArchiveFtsTrigram(): void }).ensureArchiveFtsTrigram();
+    const upgradedRow = storage.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_archive_fts'")
+      .get<{ sql: string }>();
+    expect(upgradedRow?.sql).toMatch(/tokenize\s*=\s*['"]?trigram/i);
+    expect(storage.searchArchiveMessages({ query: "缓冲区泄漏", project: "ALPHA" }).map((m) => m.messageId)).toEqual([
+      "om_2",
+    ]);
+  });
+
+  it("expands neighboring same-chat context window within ±maxMinutes while respecting noise & exclusions", () => {
+    const storage = makeStorage();
+    const t0 = Date.parse("2026-12-20T10:00:00Z");
+
+    storage.upsertArchiveMessages([
+      {
+        messageId: "om_too_old",
+        chatId: "oc_a",
+        chatName: "Group A",
+        project: "ALPHA",
+        senderId: "u1",
+        senderName: "Alice",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(t0 - 45 * 60_000).toISOString(),
+        createTimeMs: t0 - 45 * 60_000,
+        threadId: null,
+        content: "45 分钟前的无关闲聊",
+        appLink: "",
+      },
+      {
+        messageId: "om_before_1",
+        chatId: "oc_a",
+        chatName: "Group A",
+        project: "ALPHA",
+        senderId: "u1",
+        senderName: "Alice",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(t0 - 3 * 60_000).toISOString(),
+        createTimeMs: t0 - 3 * 60_000,
+        threadId: null,
+        content: "刚才复现了网关断连",
+        appLink: "",
+      },
+      {
+        messageId: "om_anchor",
+        chatId: "oc_a",
+        chatName: "Group A",
+        project: "ALPHA",
+        senderId: "u2",
+        senderName: "Bob",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(t0).toISOString(),
+        createTimeMs: t0,
+        threadId: null,
+        content: "错误码 ERR_GW_504 谁见过？",
+        appLink: "",
+      },
+      {
+        messageId: "om_noise_after",
+        chatId: "oc_a",
+        chatName: "Group A",
+        project: "ALPHA",
+        senderId: "u3",
+        senderName: "Carol",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(t0 + 1 * 60_000).toISOString(),
+        createTimeMs: t0 + 1 * 60_000,
+        threadId: null,
+        content: "收到",
+        appLink: "",
+        isNoise: true,
+      },
+      {
+        messageId: "om_after_1",
+        chatId: "oc_a",
+        chatName: "Group A",
+        project: "ALPHA",
+        senderId: "u3",
+        senderName: "Carol",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(t0 + 2 * 60_000).toISOString(),
+        createTimeMs: t0 + 2 * 60_000,
+        threadId: null,
+        content: "是缓冲区没释放，已在 PR-88 修复",
+        appLink: "",
+      },
+      {
+        messageId: "om_other_chat",
+        chatId: "oc_b",
+        chatName: "Group B",
+        project: "ALPHA",
+        senderId: "u4",
+        senderName: "Dave",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(t0 + 1 * 60_000).toISOString(),
+        createTimeMs: t0 + 1 * 60_000,
+        threadId: null,
+        content: "另一个群的消息不应混入",
+        appLink: "",
+      },
+    ]);
+
+    const hits = storage.searchArchiveMessages({ query: "ERR_GW_504", project: "ALPHA" });
+    expect(hits.map((m) => m.messageId)).toEqual(["om_anchor"]);
+
+    const ctx = storage.getArchiveContextWindow(hits, { windowSize: 2, maxMinutes: 30 });
+    expect(ctx.map((m) => m.messageId)).toEqual(["om_before_1", "om_after_1"]);
+
+    // Respects excludeMessageIds and windowSize=0
+    expect(
+      storage
+        .getArchiveContextWindow(hits, {
+          windowSize: 2,
+          maxMinutes: 30,
+          excludeMessageIds: ["om_before_1"],
+        })
+        .map((m) => m.messageId),
+    ).toEqual(["om_after_1"]);
+    expect(storage.getArchiveContextWindow(hits, { windowSize: 0 })).toEqual([]);
+  });
+
+  it("supports sender/untilIso filtering and interleaved multi-alias queries", () => {
+    const storage = makeStorage();
+    const baseMs = Date.parse("2026-12-21T08:00:00Z");
+
+    storage.upsertArchiveMessages([
+      {
+        messageId: "om_ota_1",
+        chatId: "oc_a",
+        chatName: "Core",
+        project: "ALPHA",
+        senderId: "u1",
+        senderName: "Alice",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs).toISOString(),
+        createTimeMs: baseMs,
+        threadId: null,
+        content: "OTA 固件包已上传测试环境",
+        appLink: "",
+      },
+      {
+        messageId: "om_ota_2",
+        chatId: "oc_a",
+        chatName: "Core",
+        project: "ALPHA",
+        senderId: "u2",
+        senderName: "Bob",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs + 60_000).toISOString(),
+        createTimeMs: baseMs + 60_000,
+        threadId: null,
+        content: "OTA 回滚验证完成",
+        appLink: "",
+      },
+      {
+        messageId: "om_upgrade_1",
+        chatId: "oc_a",
+        chatName: "Core",
+        project: "ALPHA",
+        senderId: "u1",
+        senderName: "Alice",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs + 120_000).toISOString(),
+        createTimeMs: baseMs + 120_000,
+        threadId: null,
+        content: "升级流程说明见附件",
+        appLink: "",
+      },
+      {
+        messageId: "om_both",
+        chatId: "oc_a",
+        chatName: "Core",
+        project: "ALPHA",
+        senderId: "u2",
+        senderName: "Bob",
+        senderType: "user",
+        msgType: "text",
+        createTime: new Date(baseMs + 180_000).toISOString(),
+        createTimeMs: baseMs + 180_000,
+        threadId: null,
+        content: "OTA 升级总表已更新",
+        appLink: "",
+      },
+    ]);
+
+    // Multi-alias queries interleave by rank and deduplicate overlapping hits
+    const interleaved = storage.searchArchiveMessages({
+      queries: ["OTA", "升级"],
+      project: "ALPHA",
+      limit: 2,
+    });
+    expect(interleaved).toHaveLength(2);
+    expect(new Set(interleaved.map((m) => m.messageId)).size).toBe(2);
+    expect(interleaved.some((m) => m.content.includes("OTA"))).toBe(true);
+    expect(interleaved.some((m) => m.content.includes("升级"))).toBe(true);
+
+    const allAliases = storage.searchArchiveMessages({
+      queries: ["OTA", "升级"],
+      project: "ALPHA",
+      limit: 10,
+    });
+    expect(allAliases).toHaveLength(4);
+
+    // Sender & untilIso filters narrow cleanly
+    const bySenderAndTime = storage.searchArchiveMessages({
+      project: "ALPHA",
+      sender: "Alice",
+      untilIso: new Date(baseMs + 60_000).toISOString(),
+    });
+    expect(bySenderAndTime.map((m) => m.messageId)).toEqual(["om_ota_1"]);
+  });
+
   it("manages style proposals and project briefs", () => {
     const storage = makeStorage();
     const proposal = storage.createStyleProposal({

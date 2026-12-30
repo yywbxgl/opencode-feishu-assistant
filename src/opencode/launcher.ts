@@ -8,8 +8,6 @@ import {
   type ClassifyParams,
   type CognitiveRuntime,
   type PhonePushParams,
-  type SessionContinueParams,
-  type SessionContinueResult,
   type SessionLaunchParams,
   type SessionLauncher,
   type StructuredGenerationParams,
@@ -66,46 +64,6 @@ export function resolveSessionDirectory(
   }
   const fallback = opts?.fallbackDirectory?.trim();
   return fallback ? path.resolve(fallback) : process.cwd();
-}
-
-export function extractLastAssistantText(
-  messages: unknown,
-  afterMessageId?: string | null,
-): string | null {
-  if (!Array.isArray(messages)) return null;
-  const stopAfterId = afterMessageId?.trim() || null;
-
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i] as Record<string, unknown> | undefined;
-    if (!msg) continue;
-    if (stopAfterId && typeof msg.id === "string" && msg.id === stopAfterId) {
-      break;
-    }
-    const isAssistant = msg.type === "assistant" || msg.role === "assistant";
-    if (!isAssistant) continue;
-    if (msg.finish === "error") continue;
-
-    const content = msg.content;
-    if (typeof content === "string" && content.trim()) {
-      return content.trim();
-    }
-    if (Array.isArray(content)) {
-      const texts: string[] = [];
-      for (const part of content) {
-        if (
-          part &&
-          typeof part === "object" &&
-          (part as Record<string, unknown>).type === "text" &&
-          typeof (part as Record<string, unknown>).text === "string"
-        ) {
-          texts.push(String((part as Record<string, unknown>).text));
-        }
-      }
-      const joined = texts.join("\n").trim();
-      if (joined) return joined;
-    }
-  }
-  return null;
 }
 
 /**
@@ -281,74 +239,6 @@ export function createOpenCodeCognitiveRuntime(
         });
         throw err;
       }
-    },
-
-    async continueSession(params: SessionContinueParams): Promise<SessionContinueResult> {
-      const title = params.title ?? `[飞书对话续接] ${params.sessionId}`;
-      let afterMessageId: string | null = null;
-      if (typeof ctx.session?.context === "function") {
-        try {
-          const existing = await ctx.session.context({ sessionID: params.sessionId });
-          if (Array.isArray(existing) && existing.length > 0) {
-            const last = existing[existing.length - 1] as Record<string, unknown> | undefined;
-            if (last && typeof last.id === "string" && last.id.trim()) {
-              afterMessageId = last.id.trim();
-            }
-          }
-        } catch {
-          // Non-fatal: continue without message cursor
-        }
-      }
-      monitor?.trackSession({
-        sessionId: params.sessionId,
-        taskType: params.taskType ?? "bot-chat",
-        title,
-      });
-      await ctx.session.prompt({
-        sessionID: params.sessionId,
-        text: params.text,
-      });
-      if (params.phonePush) {
-        await sendPhonePush({
-          id: `feishu-session:${params.sessionId}`,
-          sessionID: params.sessionId,
-          title: params.phonePush.title ?? title,
-          body: params.phonePush.body,
-          attention: params.phonePush.attention ?? false,
-        });
-      }
-      return { sessionId: params.sessionId, afterMessageId };
-    },
-
-    async waitForSessionResult(
-      sessionId: string,
-      waitOpts?: { timeoutMs?: number; afterMessageId?: string | null },
-    ): Promise<{ text: string | null }> {
-      const waitFn = ctx.session?.wait;
-      const contextFn = ctx.session?.context;
-      if (typeof waitFn !== "function" || typeof contextFn !== "function") {
-        return { text: null };
-      }
-      const timeoutMs = waitOpts?.timeoutMs ?? 120_000;
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      const timeoutPromise = new Promise<"timeout">((resolve) => {
-        timer = setTimeout(() => resolve("timeout"), timeoutMs);
-        timer.unref?.();
-      });
-      const waitPromise = waitFn({ sessionID: sessionId })
-        .then(() => "done" as const)
-        .catch(() => "error" as const);
-      let outcome: "done" | "timeout" | "error";
-      try {
-        outcome = await Promise.race([waitPromise, timeoutPromise]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-      if (outcome !== "done") {
-        return { text: null };
-      }
-      const messages = await contextFn({ sessionID: sessionId });
-      return { text: extractLastAssistantText(messages, waitOpts?.afterMessageId) };
     },
   };
 }

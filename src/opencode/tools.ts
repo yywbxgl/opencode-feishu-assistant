@@ -17,6 +17,34 @@ function jsonContent(payload: unknown): { content: string } {
   return { content: JSON.stringify(payload, null, 2) };
 }
 
+function formatLocalTimeAnchor(createTimeMs: number, timeZone: string): string | undefined {
+  if (!Number.isFinite(createTimeMs) || createTimeMs <= 0) return undefined;
+  try {
+    const parts = new Intl.DateTimeFormat("zh-CN", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(createTimeMs));
+    const pick = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value ?? "";
+    const year = pick("year");
+    const month = pick("month");
+    const day = pick("day");
+    const weekday = pick("weekday");
+    const hour = pick("hour");
+    const minute = pick("minute");
+    if (!year || !month || !day) return undefined;
+    return `${year}-${month}-${day}${weekday ? ` ${weekday}` : ""}${hour && minute ? ` ${hour}:${minute}` : ""}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function registerFeishuTools(
   ctx: Plugin.Context,
   runtime: AssistantRuntime,
@@ -128,22 +156,42 @@ export async function registerFeishuTools(
     editor.add({
       name: "search_project_chat",
       description:
-        "Search locally archived project & department Feishu group messages using SQLite FTS5 with zero Feishu API rate-limit cost, including locally archived quoted `reply_to` messages.",
+        "Search locally archived project & department Feishu group messages using SQLite FTS5 trigram (BM25 ranked, with direct LIKE routing for 1–2 char terms) at zero Feishu API rate-limit cost. Supports multi-alias `queries`, `sender`/`since_iso`/`until_iso` filters, local calendar weekday anchors (`localTime`), quoted `reply_to` messages, and neighboring same-chat context messages.",
       input: z.object({
         query: z.string().optional().describe("Keyword or phrase to search (supports English & Chinese)."),
+        queries: z
+          .array(z.string().min(1))
+          .max(5)
+          .optional()
+          .describe("Optional alias/synonym queries (e.g. ['DoIP', '诊断协议']) merged via interleaved OR recall."),
         project: z.string().optional().describe("Filter by project tag (case-insensitive)."),
         chat_id: z.string().optional().describe("Filter by specific Feishu chat ID."),
+        sender: z.string().optional().describe("Filter by sender display name (substring match)."),
         since_iso: z.string().optional().describe("Only include messages newer than this ISO timestamp."),
+        until_iso: z.string().optional().describe("Only include messages at or before this ISO timestamp."),
         include_noise: z.boolean().optional().describe("Include low-signal ack/emoji messages (default false)."),
         limit: z.number().int().min(1).max(100).optional().describe("Max results (default 30)."),
+        context_window: z
+          .number()
+          .int()
+          .min(0)
+          .max(5)
+          .optional()
+          .describe(
+            "Number of neighboring messages before/after top matches in the same chat (±30m) to include in `contextMessages`. Defaults to 2 when `query`/`queries` is provided, or 0 for plain timeline listing.",
+          ),
       }),
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
+        const tz = runtime.getConfig().timezone;
         const items = runtime.archive.searchProjectChat({
           query: input.query,
+          queries: input.queries,
           project: input.project,
           chatId: input.chat_id,
+          sender: input.sender,
           sinceIso: input.since_iso,
+          untilIso: input.until_iso,
           includeNoise: input.include_noise,
           limit: input.limit,
         });
@@ -157,10 +205,29 @@ export async function registerFeishuTools(
         );
         const referencedMessages =
           missingRefIds.length > 0 ? runtime.archive.getArchiveMessagesByIds(missingRefIds) : [];
+        const hasQuery = Boolean(input.query?.trim() || input.queries?.some((q) => q.trim()));
+        const effectiveWindow = input.context_window ?? (hasQuery ? 2 : 0);
+        const contextMessages =
+          effectiveWindow > 0 && items.length > 0
+            ? runtime.archive.getArchiveContextWindow(items, {
+                windowSize: effectiveWindow,
+                includeNoise: input.include_noise,
+                excludeMessageIds: [
+                  ...presentIds,
+                  ...referencedMessages.map((m) => m.messageId),
+                ],
+              })
+            : [];
+        const attachLocalTime = <T extends { createTimeMs: number }>(list: T[]) =>
+          list.map((m) => {
+            const localTime = formatLocalTimeAnchor(m.createTimeMs, tz);
+            return localTime ? { ...m, localTime } : m;
+          });
         return jsonContent({
           total: items.length,
-          messages: items,
-          referencedMessages,
+          messages: attachLocalTime(items),
+          referencedMessages: attachLocalTime(referencedMessages),
+          contextMessages: attachLocalTime(contextMessages),
         });
       },
     });
@@ -496,7 +563,6 @@ export async function registerFeishuTools(
             },
             botChat: {
               enabled: config.modules.botChat.enabled,
-              allowDeepResearch: config.modules.botChat.allowDeepResearch,
               listener: runtime.botRouter.getStatus(),
             },
           },
