@@ -36,18 +36,6 @@ export function getTargetDateWindow(
   };
 }
 
-function formatUnixSecHm(raw: unknown, timezone = "Asia/Shanghai"): string {
-  const num = Number(raw);
-  if (!Number.isFinite(num) || num <= 0) return "";
-  const ms = num > 1e12 ? num : num * 1000;
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: timezone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(ms));
-}
-
 export interface PersonalSentMessageEvidence {
   messageId: string;
   chatId: string;
@@ -76,10 +64,6 @@ export interface ConversationContextSegment {
 export interface PersonalMeetingEvidence {
   meetingId: string;
   topic: string;
-  startTime: string;
-  endTime: string;
-  /** User's actual join/leave range formatted as `HH:mm–HH:mm` when available */
-  actualParticipationRange: string;
   noteId: string | null;
   noteDocToken: string | null;
   minuteToken: string | null;
@@ -244,7 +228,7 @@ export async function collectPersonalDayEvidence(
     }
   }
 
-  // 2. Collect completed meetings actually attended by the user + actual join/leave range + Note/Minutes summary
+  // 2. Collect completed meetings actually attended by the user + Note/Minutes summary
   const meetings: PersonalMeetingEvidence[] = [];
   if (opts?.includeMeetings ?? true) {
     try {
@@ -271,14 +255,7 @@ export async function collectPersonalDayEvidence(
           });
           if (participants.length > 0 && !selfParticipant) continue;
 
-          const joinHm = selfParticipant ? formatUnixSecHm(selfParticipant.first_join_time, timezone) : "";
-          const leaveHm = selfParticipant ? formatUnixSecHm(selfParticipant.final_leave_time, timezone) : "";
-          const actualParticipationRange =
-            joinHm && leaveHm ? `${joinHm}–${leaveHm}` : joinHm || "";
-
           let detailTopic = "";
-          let detailStart = "";
-          let detailEnd = "";
           let noteId: string | null = meetingObj.note_id ? String(meetingObj.note_id) : null;
           let noteDocToken: string | null = null;
           let minuteToken: string | null = null;
@@ -287,8 +264,6 @@ export async function collectPersonalDayEvidence(
           try {
             const detail = await lark.getMeetingDetail(meetingId);
             if (detail.topic) detailTopic = String(detail.topic);
-            if (detail.start_time) detailStart = String(detail.start_time);
-            if (detail.end_time) detailEnd = String(detail.end_time);
             if (detail.note_id) noteId = String(detail.note_id);
             if (detail.minute_token) minuteToken = String(detail.minute_token);
             const summary = detail.summary ?? detail.note_summary ?? detail.minutes_summary;
@@ -345,9 +320,6 @@ export async function collectPersonalDayEvidence(
           meetings.push({
             meetingId,
             topic,
-            startTime: detailStart || String(meetingObj.start_time ?? mt.start_time ?? ""),
-            endTime: detailEnd || String(meetingObj.end_time ?? mt.end_time ?? ""),
-            actualParticipationRange,
             noteId,
             noteDocToken,
             minuteToken,

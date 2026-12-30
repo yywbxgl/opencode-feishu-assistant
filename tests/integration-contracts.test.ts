@@ -348,9 +348,10 @@ describe("Cross-Module Real-Contract Integration Pipelines", () => {
     expect(JSON.stringify(pushedCards[0])).toContain("ALPHA");
     expect(JSON.stringify(pushedCards[0])).toContain("部分项目蒸馏失败");
     expect(JSON.stringify(pushedCards[1])).toContain("定位 ALPHA DoIP 超时问题");
-    // Personal prompt references exact JSON field names (detailSnippet & actualParticipationRange)
+    // Personal prompt references detailSnippet and explicitly excludes meeting start/end times
     expect(personalPrompts[0]).toContain("detailSnippet");
-    expect(personalPrompts[0]).toContain("actualParticipationRange");
+    expect(personalPrompts[0]).toContain("不要罗列会议起止时间或参会时段");
+    expect(personalPrompts[0]).not.toContain("actualParticipationRange");
     // Local markdown files materialized cleanly
     expect(fs.existsSync(path.join(runtime.configStore.paths.projectsDir, "ALPHA.md"))).toBe(true);
     expect(fs.readFileSync(path.join(runtime.configStore.paths.dailyDir, "2026-12.md"), "utf8")).toContain(
