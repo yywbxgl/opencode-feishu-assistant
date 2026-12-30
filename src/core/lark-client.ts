@@ -25,6 +25,28 @@ export interface SelfIdentity {
   appId: string;
 }
 
+export interface FeishuFlagItem {
+  itemId: string;
+  itemType: string;
+  flagType: string;
+  createTimeMs: number;
+  updateTimeMs: number;
+}
+
+export interface FlagListResult {
+  flagItems: FeishuFlagItem[];
+  deleteFlagItems: FeishuFlagItem[];
+  hasMore: boolean;
+  pageToken: string | null;
+}
+
+export interface ChatBasicInfo {
+  chatId: string;
+  chatType: "p2p" | "group";
+  name: string;
+  external: boolean;
+}
+
 export interface LarkCommandRunnerResult {
   code: number | null;
   stdout: string;
@@ -247,7 +269,7 @@ export class LarkCliClient {
   private readonly rateLimitBackoffMs: number;
   private resolvedCliPath: string | null = null;
   private cachedIdentity: SelfIdentity | null = null;
-  private readonly externalChatCache = new Map<string, boolean>();
+  private readonly chatInfoCache = new Map<string, ChatBasicInfo>();
   private readonly errorAlertTimestamps = new Map<string, number>();
 
   constructor(
@@ -731,8 +753,10 @@ export class LarkCliClient {
       .map(({ chatId, chatName }) => ({ chatId, chatName }));
   }
 
-  async isExternalChat(chatId: string): Promise<boolean> {
-    const cached = this.externalChatCache.get(chatId);
+  async getChatInfo(chatId: string): Promise<ChatBasicInfo | null> {
+    const cleanId = chatId.trim();
+    if (!cleanId) return null;
+    const cached = this.chatInfoCache.get(cleanId);
     if (cached !== undefined) return cached;
     try {
       const payload = await this.runJson([
@@ -742,17 +766,89 @@ export class LarkCliClient {
         "--as",
         "user",
         "--chat-id",
-        chatId,
+        cleanId,
         "--format",
         "json",
       ]);
       const data = (payload.data ?? payload) as Record<string, unknown>;
-      const external = Boolean(data.external);
-      this.externalChatCache.set(chatId, external);
-      return external;
+      const chatMode = String(data.chat_mode ?? "").trim().toLowerCase();
+      const info: ChatBasicInfo = {
+        chatId: cleanId,
+        chatType: chatMode === "p2p" ? "p2p" : "group",
+        name: String(data.name ?? "").trim(),
+        external: Boolean(data.external),
+      };
+      this.chatInfoCache.set(cleanId, info);
+      return info;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  async isExternalChat(chatId: string): Promise<boolean> {
+    const info = await this.getChatInfo(chatId);
+    return info ? info.external : false;
+  }
+
+  async listFlags(opts?: {
+    pageToken?: string;
+    pageSize?: number;
+    pageAll?: boolean;
+    pageLimit?: number;
+  }): Promise<FlagListResult> {
+    const args = [
+      "im",
+      "+flag-list",
+      "--as",
+      "user",
+      "--page-size",
+      String(opts?.pageSize ?? 50),
+      "--enrich-feed-thread=false",
+      "--format",
+      "json",
+    ];
+    if (opts?.pageToken) args.push("--page-token", opts.pageToken);
+    if (opts?.pageAll) {
+      args.push("--page-all");
+      if (opts.pageLimit) args.push("--page-limit", String(opts.pageLimit));
+    }
+    const payload = await this.runJson(args);
+    const data = (payload.data ?? payload) as Record<string, unknown>;
+    const normalizeList = (raw: unknown): FeishuFlagItem[] => {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
+        .map((entry) => ({
+          itemId: String(entry.item_id ?? "").trim(),
+          itemType: String(entry.item_type ?? "").trim(),
+          flagType: String(entry.flag_type ?? "").trim(),
+          createTimeMs: Number(entry.create_time ?? 0) || 0,
+          updateTimeMs: Number(entry.update_time ?? 0) || 0,
+        }))
+        .filter((entry) => Boolean(entry.itemId));
+    };
+    const tokenRaw = typeof data.page_token === "string" ? data.page_token.trim() : "";
+    return {
+      flagItems: normalizeList(data.flag_items),
+      deleteFlagItems: normalizeList(data.delete_flag_items),
+      hasMore: Boolean(data.has_more),
+      pageToken: tokenRaw || null,
+    };
+  }
+
+  async cancelFlag(messageId: string): Promise<void> {
+    const cleanId = messageId.trim();
+    if (!cleanId) return;
+    await this.runJson([
+      "im",
+      "+flag-cancel",
+      "--as",
+      "user",
+      "--message-id",
+      cleanId,
+      "--format",
+      "json",
+    ]);
   }
 
   // -------------------------------------------------------------------------

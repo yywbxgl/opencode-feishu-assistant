@@ -933,4 +933,292 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
       }),
     ).toBe(true);
   });
+
+  it("supports opt-in Feishu flag trigger (default off, baseline watermark, bypasses read/reply/processed, auto-cancels flag, safe retry & reconciliation)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-flag-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    // 0. Default config has flagTrigger disabled
+    expect(cfgStore.load().modules.inbox.flagTrigger).toBe(false);
+
+    const calls: string[][] = [];
+    let flagMode: "baseline" | "new_flags" = "baseline";
+    let recentChatMessages: Record<string, unknown>[] = [];
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      calls.push(args);
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+flag-list")) {
+        if (flagMode === "baseline") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              data: {
+                flag_items: [
+                  {
+                    item_id: "om_old_preexisting",
+                    item_type: "default",
+                    flag_type: "message",
+                    create_time: "1735000000000",
+                    update_time: "1735000000000",
+                  },
+                ],
+                delete_flag_items: [],
+                has_more: false,
+                page_token: "tok_base_1",
+              },
+            }),
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              flag_items: [
+                // Non-message chat flag -> ignored
+                {
+                  item_id: "oc_chat_flag",
+                  item_type: "1",
+                  flag_type: "1",
+                  create_time: "1735200000000",
+                  update_time: "1735200000000",
+                },
+                // Flagged & canceled in same batch -> ignored
+                {
+                  item_id: "om_canceled_same_batch",
+                  item_type: "default",
+                  flag_type: "message",
+                  create_time: "1735200001000",
+                  update_time: "1735200001000",
+                },
+                // Real read & already-skipped message -> MUST trigger!
+                {
+                  item_id: "om_read_then_flagged",
+                  item_type: "default",
+                  flag_type: "message",
+                  create_time: "1735200002000",
+                  update_time: "1735200002000",
+                },
+                // Assistant bot DM card accidentally flagged -> MUST NOT loop
+                {
+                  item_id: "om_bot_dm_card",
+                  item_type: "default",
+                  flag_type: "message",
+                  create_time: "1735200003000",
+                  update_time: "1735200003000",
+                },
+              ],
+              delete_flag_items: [
+                {
+                  item_id: "om_canceled_same_batch",
+                  item_type: "default",
+                  flag_type: "message",
+                  create_time: "1735200001000",
+                  update_time: "1735200005000",
+                },
+              ],
+              has_more: false,
+              page_token: "tok_next_2",
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-mget")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_read_then_flagged",
+                  chat_id: "oc_proj_grp",
+                  msg_type: "text",
+                  create_time: "2026-12-28T08:00:00Z",
+                  sender: { id: "ou_colleague", name: "Alice", sender_type: "user" },
+                  content: "这个接口超时帮忙排查下原因",
+                  message_app_link: "https://applink.feishu.cn/client/chat/open?openChatId=oc_proj_grp",
+                },
+                {
+                  message_id: "om_bot_dm_card",
+                  chat_id: "oc_bot_dm",
+                  msg_type: "interactive",
+                  create_time: "2026-12-28T08:10:00Z",
+                  sender: { id: "cli_app", name: "AssistantBot", sender_type: "app" },
+                  content: "[Card]",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("chats") && args.includes("get")) {
+        const chatIdx = args.indexOf("--chat-id");
+        const cid = chatIdx >= 0 ? args[chatIdx + 1] : "";
+        if (cid === "oc_bot_dm") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({ ok: true, data: { chat_mode: "p2p", name: "", external: false } }),
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: { chat_mode: "group", name: "Core Dev Group", external: false },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+chat-messages-list")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { messages: recentChatMessages } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+flag-cancel")) {
+        return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, data: { messages: [], message_id: "om_bot_card_flag" } }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+
+    // 1. With flagTrigger=false, +flag-list must NEVER be called
+    const idleRes = await inbox.runPollCycle({ createAndPrompt: vi.fn(async () => ({ sessionId: "unused" })) });
+    expect(idleRes.sessionId).toBeNull();
+    expect(calls.some((a) => a.includes("+flag-list"))).toBe(false);
+
+    // 2. Enable flagTrigger -> first poll only captures baseline watermark without triggering pre-existing flags
+    cfgStore.update((cfg) => {
+      cfg.modules.inbox.flagTrigger = true;
+    });
+    const baseLaunch = vi.fn<SessionLauncher["createAndPrompt"]>(async () => ({ sessionId: "should_not_run" }));
+    const baseRes = await inbox.runPollCycle({ createAndPrompt: baseLaunch });
+    expect(baseRes.sessionId).toBeNull();
+    expect(baseLaunch).not.toHaveBeenCalled();
+    expect(storage.getKv("flag_poll_page_token")).toBe("tok_base_1");
+    expect(calls.some((a) => a.includes("+flag-cancel"))).toBe(false);
+
+    // 3. Mark om_read_then_flagged as previously skipped_read (already read & skipped earlier)
+    storage.markMessageProcessed({
+      messageId: "om_read_then_flagged",
+      chatId: "oc_proj_grp",
+      chatType: "group",
+      senderId: "ou_colleague",
+      senderName: "Alice",
+      createTime: "2026-12-28T08:00:00Z",
+      status: "skipped_read",
+    });
+    flagMode = "new_flags";
+
+    // 3a. Failure atomicity: if L2 dispatch fails, do NOT cancel flag and do NOT advance flag token
+    const failLaunch = vi.fn<SessionLauncher["createAndPrompt"]>(async () => {
+      throw new Error("temporary failure");
+    });
+    await expect(inbox.runPollCycle({ createAndPrompt: failLaunch })).rejects.toThrow(/temporary failure/);
+    expect(storage.getKv("flag_poll_page_token")).toBe("tok_base_1");
+    expect(calls.some((a) => a.includes("+flag-cancel"))).toBe(false);
+
+    // 3b. Next poll succeeds: dispatches L2 with [飞书标记] title, auto-cancels flag, and advances token
+    let capturedPrompt = "";
+    let capturedTitle = "";
+    const okLaunch = vi.fn<SessionLauncher["createAndPrompt"]>(async (p) => {
+      capturedTitle = p.title;
+      capturedPrompt = p.promptBuilder("ses_flagged_1");
+      return { sessionId: "ses_flagged_1" };
+    });
+    const okRes = await inbox.runPollCycle({ createAndPrompt: okLaunch });
+    expect(okRes.sessionId).toBe("ses_flagged_1");
+    expect(capturedTitle).toContain("[飞书标记]");
+    expect(capturedPrompt).toContain('"trigger_reason": "flagged"');
+    expect(capturedPrompt).toContain("Core Dev Group");
+    expect(storage.getKv("flag_poll_page_token")).toBe("tok_next_2");
+    expect(
+      calls.some((a) => a.includes("+flag-cancel") && a.includes("om_read_then_flagged")),
+    ).toBe(true);
+    expect(
+      calls.some((a) => a.includes("+flag-cancel") && a.includes("om_bot_dm_card")),
+    ).toBe(false);
+
+    // 4. Reconciliation guard: an earlier self-reply BEFORE flagging must NOT grey out the newly created draft,
+    //    whereas a manual self-reply AFTER flagging DOES reconcile it.
+    const { draft } = await inbox.createAndPushDraft({
+      messageId: "om_read_then_flagged",
+      chatId: "oc_proj_grp",
+      chatType: "group",
+      chatName: "Core Dev Group",
+      senderId: "ou_colleague",
+      senderName: "Alice",
+      originalContent: "这个接口超时帮忙排查下原因",
+      analysis: "已排查代码",
+      replyText: "定位到了，是连接池超时配置偏小。",
+      notifySelfViaBot: true,
+    });
+
+    // Self reply from 08:05 (before flagging happened) -> must NOT reconcile
+    recentChatMessages = [
+      {
+        message_id: "om_early_self_reply",
+        sender: { id: "ou_me", name: "Owner", sender_type: "user" },
+        reply_to: "om_read_then_flagged",
+        create_time: "2026-12-28T08:05:00Z",
+        content: "我待会看下",
+      },
+    ];
+    const recBefore = await inbox.reconcileManuallyRepliedPendingDrafts();
+    expect(recBefore.reconciled).toBe(0);
+    expect(storage.getDraft(draft.draftId)?.status).toBe("pending");
+
+    // Self reply sent AFTER flagging (future timestamp) -> MUST reconcile
+    recentChatMessages = [
+      {
+        message_id: "om_post_flag_self_reply",
+        sender: { id: "ou_me", name: "Owner", sender_type: "user" },
+        reply_to: "om_read_then_flagged",
+        create_time: new Date(Date.now() + 60_000).toISOString(),
+        content: "刚自己手动回了",
+      },
+    ];
+    const recAfter = await inbox.reconcileManuallyRepliedPendingDrafts();
+    expect(recAfter.reconciled).toBe(1);
+    expect(storage.getDraft(draft.draftId)?.status).toBe("rejected");
+    expect(storage.getDraft(draft.draftId)?.rejectReason).toBe("manual_replied");
+  });
 });

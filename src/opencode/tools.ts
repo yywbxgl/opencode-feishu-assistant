@@ -542,6 +542,7 @@ export async function registerFeishuTools(
               enabled: config.modules.inbox.enabled,
               pollIntervalSeconds: config.modules.inbox.pollIntervalSeconds,
               includeAtAll: config.modules.inbox.includeAtAll,
+              flagTrigger: config.modules.inbox.flagTrigger,
             },
             archive: {
               enabled: config.modules.archive.enabled,

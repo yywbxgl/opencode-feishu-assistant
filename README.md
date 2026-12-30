@@ -37,8 +37,8 @@ A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches u
 - 🛡️ **Drafts Ready, You Stay in Control**
   Watches unread DMs and `@mentions`, checks relevant chat history, codebases, and docs, then sends an **editable reply card** straight to your Feishu. Edit if needed and click **Send** — it goes out from your own account. The AI can never message anyone behind your back.
 
-- 🔕 **Smart Noise Filtering, Batching & Safety Guards**
-  Automatically skips messages you already read or replied to, ignores bots, debounces and batches consecutive P2P messages from the same chat into a single approval card, silently greys out outdated drafts (and blocks duplicate sends) if you already replied manually in the original chat, forwards `@All` announcements cleanly with zero AI tokens, and disables one-click sending for external cross-company chats.
+- 🔕 **Smart Noise Filtering, Batching, Opt-In Flag Trigger & Safety Guards**
+  Automatically skips messages you already read or replied to, ignores bots, debounces and batches consecutive P2P messages from the same chat into a single approval card, silently greys out outdated drafts (and blocks duplicate sends) if you already replied manually in the original chat, forwards `@All` announcements cleanly with zero AI tokens, disables one-click sending for external cross-company chats, and optionally supports `modules.inbox.flagTrigger` (off by default) so flagging any read or group message in Feishu hands it to the assistant and auto-cancels the flag once accepted.
 
 - 🏷️ **Tag-Based Group Memory**
   Syncs project groups right from your existing **Feishu chat tags** into a fast local search index. Need to track a new project group or mute an old one? Just drag it between tags in Feishu — no config file editing required.

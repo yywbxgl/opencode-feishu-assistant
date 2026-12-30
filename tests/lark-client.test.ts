@@ -234,4 +234,92 @@ describe("LarkCliClient", () => {
     );
     expect(resolveLarkCliPath(process.execPath)).toBe(process.execPath);
   });
+
+  it("lists/cancels Feishu flags and caches chat info via getChatInfo", async () => {
+    const observedArgs: string[][] = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      observedArgs.push(args);
+      if (args.includes("+flag-list")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              flag_items: [
+                {
+                  item_id: "om_flag_1",
+                  item_type: "default",
+                  flag_type: "message",
+                  create_time: "1735200001000",
+                  update_time: "1735200002000",
+                },
+              ],
+              delete_flag_items: [
+                {
+                  item_id: "oc_old_chat",
+                  item_type: "1",
+                  flag_type: "1",
+                  create_time: "1735100000000",
+                  update_time: "1735100001000",
+                },
+              ],
+              has_more: false,
+              page_token: "tok_tail_88",
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+flag-cancel")) {
+        return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+      }
+      if (args.includes("chats") && args.includes("get")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: { chat_mode: "group", name: "Platform Group", external: true },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
+    });
+
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const flags = await client.listFlags({ pageToken: "tok_prev", pageAll: true, pageLimit: 20 });
+    expect(flags.hasMore).toBe(false);
+    expect(flags.pageToken).toBe("tok_tail_88");
+    expect(flags.flagItems).toEqual([
+      {
+        itemId: "om_flag_1",
+        itemType: "default",
+        flagType: "message",
+        createTimeMs: 1735200001000,
+        updateTimeMs: 1735200002000,
+      },
+    ]);
+    expect(flags.deleteFlagItems).toHaveLength(1);
+    expect(observedArgs[0]).toContain("--page-token");
+    expect(observedArgs[0]).toContain("tok_prev");
+    expect(observedArgs[0]).toContain("--enrich-feed-thread=false");
+
+    await client.cancelFlag("om_flag_1");
+    expect(observedArgs[1]).toContain("+flag-cancel");
+    expect(observedArgs[1]).toContain("om_flag_1");
+
+    const info1 = await client.getChatInfo("oc_grp_9");
+    const info2 = await client.isExternalChat("oc_grp_9");
+    expect(info1).toEqual({
+      chatId: "oc_grp_9",
+      chatType: "group",
+      name: "Platform Group",
+      external: true,
+    });
+    expect(info2).toBe(true);
+    // Second call must hit cache (only 1 chats.get call total)
+    expect(observedArgs.filter((a) => a.includes("chats") && a.includes("get"))).toHaveLength(1);
+  });
 });

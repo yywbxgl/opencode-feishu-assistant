@@ -499,10 +499,21 @@ export class AssistantStorage {
   }
 
   getProcessedMessageCreateTime(messageId: string): string | null {
+    return this.getProcessedMessageMeta(messageId)?.createTime ?? null;
+  }
+
+  getProcessedMessageMeta(
+    messageId: string,
+  ): { createTime: string; seenAt: string; status: string } | null {
     const row = this.db
-      .prepare("SELECT create_time FROM processed_messages WHERE message_id = ?")
-      .get<{ create_time: string }>(messageId);
-    return row?.create_time ? String(row.create_time) : null;
+      .prepare("SELECT create_time, seen_at, status FROM processed_messages WHERE message_id = ?")
+      .get<{ create_time: string; seen_at: string; status: string }>(messageId);
+    if (!row) return null;
+    return {
+      createTime: String(row.create_time ?? ""),
+      seenAt: String(row.seen_at ?? ""),
+      status: String(row.status ?? ""),
+    };
   }
 
   markMessageProcessed(params: {
@@ -519,7 +530,7 @@ export class AssistantStorage {
         `INSERT INTO processed_messages
          (message_id, chat_id, chat_type, sender_id, sender_name, create_time, seen_at, status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(message_id) DO UPDATE SET status = excluded.status`,
+         ON CONFLICT(message_id) DO UPDATE SET status = excluded.status, seen_at = excluded.seen_at`,
       )
       .run(
         params.messageId,

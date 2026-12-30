@@ -36,6 +36,8 @@ export const InboxModuleSchema = z.object({
   /** Wait window in seconds before triaging a very fresh P2P message so multi-message bursts are batched into one card */
   debounceSeconds: z.number().int().min(0).max(120).default(20),
   includeAtAll: z.boolean().default(true),
+  /** Opt-in manual trigger: flagging (bookmarking) a Feishu message sends it into inbox triage and auto-cancels the flag once accepted */
+  flagTrigger: z.boolean().default(false),
   activeHours: ActiveHoursSchema.default(() => ActiveHoursSchema.parse({})),
 });
 

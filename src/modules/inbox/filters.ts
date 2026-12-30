@@ -1,6 +1,6 @@
 import { isBotSender, parseTimestampMs } from "../archive/filters.js";
 
-export type TriggerReason = "p2p" | "at_me" | "at_all";
+export type TriggerReason = "p2p" | "at_me" | "at_all" | "flagged";
 
 export interface IncomingFeishuMessage {
   messageId: string;
@@ -244,7 +244,12 @@ export function buildTriageSessionTitle(messages: IncomingFeishuMessage[]): stri
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 24);
-  const tag = first.chatType === "p2p" ? "[飞书私聊]" : "[飞书@我]";
+  const tag =
+    first.triggerReason === "flagged"
+      ? "[飞书标记]"
+      : first.chatType === "p2p"
+        ? "[飞书私聊]"
+        : "[飞书@我]";
   if (messages.length === 1) {
     return `${tag} ${first.senderName}${excerpt ? ` - ${excerpt}` : ""}`;
   }
