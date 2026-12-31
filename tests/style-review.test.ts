@@ -118,7 +118,7 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     const storage = new AssistantStorage(cfgStore.paths.dbPath);
     stores.push(storage);
 
-    // Seed a project brief with two risks (one stale to prune, one active to keep)
+    // Seed a project brief with risks + active workstreams (one stale to prune, one active to keep)
     storage.upsertProjectBrief({
       project: "ALPHA",
       title: "ALPHA 诊断平台",
@@ -126,6 +126,10 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
         summary: "车载诊断核心项目",
         currentBaseline: "v2.3",
         myFollowups: ["确认旧版本兼容窗口", "跟进压测结论"],
+        activeWorkstreams: [
+          { name: "旧版协议兼容迁移", status: "已完成", owner: "王工", detail: "已切换至新基线" },
+          { name: "产线刷写稳定性优化", status: "进行中", owner: "赵工", detail: "持续压测中" },
+        ],
         openRisksBlockers: [
           { title: "网关缓冲泄漏", severity: "高", owner: "王工", detail: "已合入修复" },
           { title: "产线刷写超时", severity: "中", owner: "赵工", detail: "持续观察" },
@@ -133,6 +137,15 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
       }),
       lastDigestMessageTime: "2026-12-27T10:00:00Z",
     });
+
+    // Seed STYLE.md with one obsolete rule and one rule to keep
+    const seededMem = new MemoryFiles(cfgStore.paths);
+    const seededProfile = seededMem.loadStyleProfile();
+    seededProfile.replyRules = [
+      "旧规则：所有群消息末尾都加收到谢谢",
+      "不确定的排期先说确认后同步。",
+    ];
+    seededMem.saveStyleProfile(seededProfile);
 
     // Seed drafts: one manually replied (should NOT be counted as negative reject) + one real reject
     const dManual = storage.createDraft({
@@ -210,10 +223,13 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(samples.draftFeedback?.rejects.map((r) => r.draftId)).toEqual([dNoise.draftId]);
     expect(samples.projectBriefSnapshots?.[0]?.project).toBe("ALPHA");
     expect(samples.projectBriefSnapshots?.[0]?.openRisks).toContain("网关缓冲泄漏");
+    expect(samples.projectBriefSnapshots?.[0]?.activeWorkstreams.map((w) => w.name)).toContain(
+      "旧版协议兼容迁移",
+    );
     expect(samples.recentDailyExcerpt).toContain("合入网关缓冲泄漏修复补丁");
     expect(samples.recentDailyExcerpt).toContain("确认缓冲泄漏问题已闭环");
 
-    // 2. Save & selectively apply STYLE.md ignore rule + project brief risk cleanup
+    // 2. Save & selectively apply STYLE.md ignore rule, reply_rule_remove, risk cleanup & workstream cleanup
     const { proposal } = await styleReview.saveAndPushProposal({
       summary: "每周风格与项目活文档整理",
       changes: [
@@ -237,25 +253,45 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
           value: "网关缓冲泄漏",
           description: "清理已合入修复的旧风险",
         },
+        {
+          id: "chg_4",
+          type: "reply_rule_remove",
+          value: "旧规则：所有群消息末尾都加收到谢谢",
+          description: "移除与当前风格冲突的过时规则",
+        },
+        {
+          id: "chg_5",
+          type: "project_brief_prune_workstream",
+          key: "ALPHA",
+          value: "旧版协议兼容迁移",
+          description: "清理已完成并合入基线的旧工作流",
+        },
       ],
     });
 
     // Uncheck chg_1 to verify selective human approval
-    const res = styleReview.applyProposal(proposal.proposalId, ["chg_2", "chg_3"]);
-    expect(res.appliedCount).toBe(2);
+    const res = styleReview.applyProposal(proposal.proposalId, ["chg_2", "chg_3", "chg_4", "chg_5"]);
+    expect(res.appliedCount).toBe(4);
     expect(res.skippedCount).toBe(1);
 
     const style = new MemoryFiles(cfgStore.paths).loadStyleProfile();
     expect(style.contactPreferences["王工"]).toBeUndefined();
     expect(style.replyRules).toContain("[L0跳过] 行政通知群下午茶/接龙类消息");
+    expect(style.replyRules).not.toContain("旧规则：所有群消息末尾都加收到谢谢");
+    expect(style.replyRules).toContain("不确定的排期先说确认后同步。");
 
     const briefAfter = JSON.parse(storage.getProjectBrief("ALPHA")!.payloadJson);
     expect(briefAfter.openRisksBlockers.map((r: { title: string }) => r.title)).toEqual([
       "产线刷写超时",
     ]);
+    expect(briefAfter.activeWorkstreams.map((w: { name: string }) => w.name)).toEqual([
+      "产线刷写稳定性优化",
+    ]);
     const briefMd = fs.readFileSync(path.join(cfgStore.paths.projectsDir, "ALPHA.md"), "utf8");
     expect(briefMd).not.toContain("网关缓冲泄漏");
     expect(briefMd).toContain("产线刷写超时");
+    expect(briefMd).not.toContain("旧版协议兼容迁移");
+    expect(briefMd).toContain("产线刷写稳定性优化");
   });
 
   it("deduplicates change IDs on save and treats empty form_value on form submit as zero checked items", async () => {

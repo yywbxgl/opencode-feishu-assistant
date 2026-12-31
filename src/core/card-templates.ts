@@ -655,11 +655,24 @@ const STYLE_TYPE_LABELS: Record<string, string> = {
   glossary_upsert: "术语",
   contact_preference_upsert: "联系人偏好",
   reply_rule_add: "回复规则",
+  reply_rule_remove: "清理回复规则",
   l0_ignore_rule_add: "L0忽略规则",
   tone_update: "整体语气",
   max_reply_sentences_update: "最大句数",
   project_brief_prune_risk: "项目活文档清理",
+  project_brief_prune_workstream: "清理项目工作流",
 };
+
+const PRUNE_STYLE_TYPES = new Set([
+  "reply_rule_remove",
+  "project_brief_prune_risk",
+  "project_brief_prune_workstream",
+]);
+
+const BRIEF_CLEANUP_TYPES = new Set([
+  "project_brief_prune_risk",
+  "project_brief_prune_workstream",
+]);
 
 function formatStyleChangeTitlePlain(c: StyleProposalCardChange): string {
   const typeLabel = STYLE_TYPE_LABELS[c.type] ?? c.type;
@@ -678,13 +691,20 @@ function formatStyleChangeBody(
   prefix = "拟写入",
   useCodeKey = true,
 ): string {
+  const effectivePrefix = PRUNE_STYLE_TYPES.has(c.type)
+    ? prefix === "拟写入"
+      ? "拟清理"
+      : prefix === "已写入"
+        ? "已清理"
+        : prefix
+    : prefix;
   if (c.value !== undefined && String(c.value).trim() !== "") {
     const valStr = String(c.value).trim();
     if (c.key) {
       const keyDisplay = useCodeKey ? `\`${c.key}\`` : c.key;
-      return `${prefix}：${keyDisplay} → ${valStr}`;
+      return `${effectivePrefix}：${keyDisplay} → ${valStr}`;
     }
-    return `${prefix}：${valStr}`;
+    return `${effectivePrefix}：${valStr}`;
   }
   return c.description;
 }
@@ -818,7 +838,7 @@ export function buildStyleProposalCard(
     }
   });
 
-  const hasBriefCleanup = changes.some((c) => c.type === "project_brief_prune_risk");
+  const hasBriefCleanup = changes.some((c) => BRIEF_CLEANUP_TYPES.has(c.type));
   const submitLabel = hasBriefCleanup
     ? "采纳已勾选项（更新 STYLE.md / 项目活文档）"
     : "采纳已勾选项（写入 STYLE.md）";
