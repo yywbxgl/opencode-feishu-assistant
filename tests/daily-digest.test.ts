@@ -50,6 +50,7 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(updated.recentUpdates[0]?.date).toBe("2026-12-26");
 
     const md = renderProjectBriefMarkdown("ALPHA", "Alpha 活文档", updated, "2026-12-26T14:00:00Z");
+    expect(md).toContain("feishu.save_project_brief");
     expect(md).toContain("## 一、项目画像与架构资料");
     expect(md).toContain("## 二、当前动态态势");
     expect(md).toContain("## 三、持久知识沉淀");

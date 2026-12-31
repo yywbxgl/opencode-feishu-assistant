@@ -66,9 +66,9 @@ Send short commands directly to your Feishu Bot in a 1-on-1 DM (0 LLM tokens, st
 
 All personal memory lives in `~/.config/opencode-feishu-assistant/` as plain Markdown:
 
-- **`STYLE.md`** — Edit tone, rules, glossary, or contact preferences directly anytime. Keep the existing section headings so weekly style proposals round-trip cleanly (custom sections outside the standard headings will be overwritten when you approve a style proposal).
-- **`daily/YYYY-MM.md`** — Monthly personal work recaps ordered newest-first (`## YYYY-MM-DD`). Re-running `/feishu-digest YYYY-MM-DD` only refreshes that specific date section and preserves all other dates verbatim (including manual edits).
-- **`projects/<PROJECT>.md`** — Living project briefs automatically distilled from group chats. Keep manual notes in `STYLE.md` or your own docs if you don't want daily updates to merge/reshape them; `projects/INDEX.md` is regenerated automatically.
+- **`STYLE.md`** — Edit tone, rules, glossary, or contact preferences directly anytime. Keep the existing section headings so weekly style proposals (including pruning redundant/conflicting rules) round-trip cleanly (custom sections outside the standard headings will be overwritten when you approve a style proposal).
+- **`daily/YYYY-MM.md`** — Monthly personal work recaps ordered newest-first (`## YYYY-MM-DD`). Re-running `/feishu-digest YYYY-MM-DD` only refreshes that specific date section and preserves all other dates verbatim (including manual edits). The assistant can also search these recaps across months via `feishu.read_daily_recap` when a question involves recent 1:1 chats, meetings, or weekly summaries.
+- **`projects/<PROJECT>.md`** — Living project briefs auto-rendered from SQLite (`project_briefs`) after each daily digest or weekly risk/workstream cleanup; `projects/INDEX.md` is regenerated automatically. Manual edits directly to `projects/<PROJECT>.md` will be overwritten on the next refresh — to persist a correction, ask the assistant in OpenCode to update it via `feishu.save_project_brief` (or keep personal notes in `STYLE.md`).
 - **Backup & Migration** — Copy the entire `~/.config/opencode-feishu-assistant/` folder to another machine (or point `FEISHU_ASSISTANT_HOME` to a synced folder) to keep your config, style, digests, and SQLite archive intact.
 
 ---

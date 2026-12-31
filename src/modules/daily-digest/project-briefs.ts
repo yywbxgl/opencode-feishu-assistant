@@ -147,6 +147,7 @@ export function renderProjectBriefMarkdown(
     `# ${title || project}`,
     "",
     `> 项目代号：\`${project}\` | 最近刷新：${updatedAt}`,
+    "> 说明：本文件由每日晚报基于 SQLite 自动渲染生成，手改会在下次更新时覆盖；如需纠偏请直接让助手调用 `feishu.save_project_brief`。",
     "",
     "## 一、项目画像与架构资料",
     "",

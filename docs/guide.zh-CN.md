@@ -66,9 +66,9 @@
 
 所有个人数据以纯 Markdown 存放在 `~/.config/opencode-feishu-assistant/`：
 
-- **`STYLE.md`**：可随时直接手动修改沟通基调、回复规则、术语表与联系人偏好。请保留默认的一级/二级标题结构，这样每周点击风格卡片采纳提案时会无损双向同步（注意：不在标准结构内的自定义新章节会在采纳提案重写文件时被覆盖）。
-- **`daily/YYYY-MM.md`**：按日期倒序（`## YYYY-MM-DD`）归档的个人每日工作回顾。重跑某天 `/feishu-digest YYYY-MM-DD` 时只会原地刷新该天章节，**绝不改动其他历史日期及你的手动编辑**。
-- **`projects/<PROJECT>.md`**：从项目群消息持续提炼的三段式项目活文档；`projects/INDEX.md` 为自动生成的总览表。
+- **`STYLE.md`**：可随时直接手动修改沟通基调、回复规则、术语表与联系人偏好。请保留默认的一级/二级标题结构，这样每周点击风格卡片采纳提案（含清理冗余或冲突规则）时会无损双向同步（注意：不在标准结构内的自定义新章节会在采纳提案重写文件时被覆盖）。
+- **`daily/YYYY-MM.md`**：按日期倒序（`## YYYY-MM-DD`）归档的个人每日工作回顾。重跑某天 `/feishu-digest YYYY-MM-DD` 时只会原地刷新该天章节，**绝不改动其他历史日期及你的手动编辑**；当收件箱调研或日常问答涉及近期私聊对齐、参会纪要或周报整理时，助手可直接调用 `feishu.read_daily_recap` 跨月检索。
+- **`projects/<PROJECT>.md`**：由每日晚报或每周风险/工作流清理基于 SQLite 自动渲染生成的三段式项目活文档，`projects/INDEX.md` 同步自动刷新。直接手改 `.md` 文件会在下次更新时被覆盖；如需持久化纠偏，请在 OpenCode 里直接让助手调用 `feishu.save_project_brief` 更新（长期个人规则请放在 `STYLE.md`）。
 - **跨设备备份与迁移**：直接复制整个 `~/.config/opencode-feishu-assistant/` 目录（或通过 `FEISHU_ASSISTANT_HOME` 指向统一目录）即可完整迁移配置、风格、历史日报与本地聊天归档。
 
 ---
