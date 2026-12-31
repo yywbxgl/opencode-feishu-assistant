@@ -50,7 +50,12 @@ export {
   sanitizeProjectFileName,
   upsertDailyRecapMarkdown,
 } from "./core/memory-files.js";
-export type { PersonalRecapItem } from "./core/memory-files.js";
+export type {
+  DailyRecapQueryOptions,
+  DailyRecapQueryResult,
+  DailyRecapSection,
+  PersonalRecapItem,
+} from "./core/memory-files.js";
 export { AssistantScheduler, isWithinActiveHours } from "./core/scheduler.js";
 export { openSqliteDatabase } from "./core/sqlite.js";
 export { AssistantStorage } from "./core/storage.js";

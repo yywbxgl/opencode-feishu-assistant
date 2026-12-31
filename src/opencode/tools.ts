@@ -234,6 +234,71 @@ export async function registerFeishuTools(
     });
 
     editor.add({
+      name: "read_daily_recap",
+      description:
+        "Read or search locally archived personal daily work recaps (`daily/YYYY-MM.md`, ordered newest-first). Useful when inbox triage or user Q&A involves recent 1:1 chats, attended meetings, or personal work progress not present in project group archives.",
+      input: z.object({
+        days: z
+          .number()
+          .int()
+          .min(1)
+          .max(365)
+          .optional()
+          .describe("Look back N calendar days across monthly files (defaults to 7 when no `month`, `since_date`, or `query` is provided)."),
+        month: z
+          .string()
+          .regex(/^\d{4}-\d{2}$/)
+          .optional()
+          .describe("Optional specific month (`YYYY-MM`) to read."),
+        since_date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("Optional inclusive start date (`YYYY-MM-DD`)."),
+        until_date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("Optional inclusive end date (`YYYY-MM-DD`)."),
+        query: z
+          .string()
+          .optional()
+          .describe("Optional keyword filter (whitespace-separated terms, case-insensitive)."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(60)
+          .optional()
+          .describe("Max date sections to return (default 14)."),
+      }),
+      options: { namespace: "feishu", codemode: true },
+      execute: async (input) => {
+        const hasExplicitRangeOrQuery = Boolean(
+          input.month || input.since_date || input.query?.trim(),
+        );
+        const result = runtime.memoryFiles.queryDailyRecap({
+          days: input.days ?? (hasExplicitRangeOrQuery ? undefined : 7),
+          month: input.month,
+          sinceDate: input.since_date,
+          untilDate: input.until_date,
+          query: input.query,
+          limit: input.limit,
+          timezone: runtime.getConfig().timezone,
+        });
+        return jsonContent({
+          ok: true,
+          dailyDir: runtime.configStore.paths.dailyDir,
+          totalMatched: result.totalMatched,
+          returned: result.sections.length,
+          scannedMonths: result.scannedMonths,
+          sections: result.sections,
+          markdown: result.markdown,
+        });
+      },
+    });
+
+    editor.add({
       name: "create_draft",
       description:
         "Save a Feishu reply draft in SQLite and push an interactive Card 2.0 approval card to the user's own Feishu via bot. Never sends external messages directly.",

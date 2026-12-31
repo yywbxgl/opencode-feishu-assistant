@@ -182,7 +182,7 @@ describe("Plugin Top-Level Entrypoint & Lifecycle (src/index.ts)", () => {
 
     // 1. Verify OpenCode registrations
     expect(agents.has(FEISHU_ASSISTANT_AGENT)).toBe(true);
-    expect(tools.size).toBe(18);
+    expect(tools.size).toBe(19);
     expect(commands.size).toBe(6);
     expect(subscribedEvents).toContain("session.execution.failed");
 

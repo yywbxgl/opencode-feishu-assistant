@@ -250,8 +250,12 @@ export class StyleReviewService {
         };
       })
       .filter((b) => b.openRisks.length > 0 || b.myFollowups.length > 0);
-    const currentMonthKey = new Date().toISOString().slice(0, 7);
-    const recentDailyExcerpt = this.memoryFiles.readDailyMarkdown(currentMonthKey).slice(0, 1200);
+    const recentDaily = this.memoryFiles.queryDailyRecap({
+      days,
+      timezone: config.timezone,
+      limit: Math.min(Math.max(days, 7), 31),
+    });
+    const recentDailyExcerpt = recentDaily.markdown.slice(0, 2000);
 
     const result: StyleSampleCollection = {
       stats: {

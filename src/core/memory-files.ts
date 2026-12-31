@@ -226,6 +226,57 @@ export interface DailyRecapSection {
   body: string;
 }
 
+export interface DailyRecapQueryOptions {
+  /** Filter by specific YYYY-MM month; when omitted, scans monthly files newest-first */
+  month?: string;
+  /** Inclusive start date YYYY-MM-DD */
+  sinceDate?: string;
+  /** Inclusive end date YYYY-MM-DD */
+  untilDate?: string;
+  /** Look back N calendar days ending at `now` in `timezone` (ignored if `month` or `sinceDate` is set) */
+  days?: number;
+  /** Case-insensitive whitespace-separated keyword filter */
+  query?: string;
+  /** Max date sections to return (default 14, max 60) */
+  limit?: number;
+  /** Timezone used to resolve `days` cutoff (default "Asia/Shanghai") */
+  timezone?: string;
+  /** Optional clock override for deterministic tests */
+  now?: Date;
+}
+
+export interface DailyRecapQueryResult {
+  sections: DailyRecapSection[];
+  totalMatched: number;
+  scannedMonths: string[];
+  markdown: string;
+}
+
+function formatDateInTimeZone(date: Date, timeZone = "Asia/Shanghai"): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to UTC when timezone is invalid
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function subtractCalendarDays(dateLabel: string, deltaDays: number): string {
+  const m = dateLabel.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dateLabel;
+  const utcMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - deltaDays);
+  return new Date(utcMs).toISOString().slice(0, 10);
+}
+
 export interface PersonalRecapItem {
   topic: string;
   detail: string;
@@ -442,6 +493,77 @@ export class MemoryFiles {
     const filePath = this.resolveDailyMonthPath(dateOrMonth);
     if (!fs.existsSync(filePath)) return "";
     return fs.readFileSync(filePath, "utf8");
+  }
+
+  queryDailyRecap(opts?: DailyRecapQueryOptions): DailyRecapQueryResult {
+    const limit = Math.min(Math.max(Math.trunc(opts?.limit ?? 14), 1), 60);
+    const monthFilter = opts?.month?.trim() ? resolveDailyMonthKey(opts.month.trim()) : undefined;
+    const untilDate = opts?.untilDate?.trim() || undefined;
+    let sinceDate = opts?.sinceDate?.trim() || undefined;
+
+    if (!sinceDate && !monthFilter && opts?.days && opts.days > 0) {
+      const todayLabel = formatDateInTimeZone(opts.now ?? new Date(), opts.timezone ?? "Asia/Shanghai");
+      sinceDate = subtractCalendarDays(todayLabel, Math.max(0, Math.trunc(opts.days) - 1));
+    }
+
+    const sinceMonth = sinceDate && /^\d{4}-\d{2}/.test(sinceDate) ? sinceDate.slice(0, 7) : undefined;
+    const untilMonth = untilDate && /^\d{4}-\d{2}/.test(untilDate) ? untilDate.slice(0, 7) : undefined;
+
+    const candidateFiles = monthFilter
+      ? (() => {
+          const p = this.resolveDailyMonthPath(monthFilter);
+          return fs.existsSync(p) ? [p] : [];
+        })()
+      : this.listDailyMarkdownFiles();
+
+    const queryTokens = (opts?.query ?? "")
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    const scannedMonths: string[] = [];
+    const byDate = new Map<string, DailyRecapSection>();
+
+    for (const filePath of candidateFiles) {
+      const baseMonth = path.basename(filePath, ".md");
+      if (/^\d{4}-\d{2}$/.test(baseMonth)) {
+        if (sinceMonth && baseMonth < sinceMonth) continue;
+        if (untilMonth && baseMonth > untilMonth) continue;
+      }
+      scannedMonths.push(baseMonth);
+      let raw: string;
+      try {
+        raw = fs.readFileSync(filePath, "utf8");
+      } catch {
+        continue;
+      }
+      const parsed = parseDailyRecapMarkdown(raw);
+      for (const sec of parsed.sections) {
+        if (sinceDate && sec.date < sinceDate) continue;
+        if (untilDate && sec.date > untilDate) continue;
+        if (queryTokens.length > 0) {
+          const haystack = `${sec.date}\n${sec.body}`.toLowerCase();
+          if (!queryTokens.every((tok) => haystack.includes(tok))) continue;
+        }
+        if (!byDate.has(sec.date)) {
+          byDate.set(sec.date, sec);
+        }
+      }
+    }
+
+    const allMatched = Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+    const sections = allMatched.slice(0, limit);
+    const markdown = sections
+      .map((s) => (s.body ? `## ${s.date}\n\n${s.body}` : `## ${s.date}`))
+      .join("\n\n");
+
+    return {
+      sections,
+      totalMatched: allMatched.length,
+      scannedMonths,
+      markdown,
+    };
   }
 
   upsertDailyRecap(params: {

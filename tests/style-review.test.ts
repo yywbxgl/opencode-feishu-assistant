@@ -189,12 +189,29 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
     const styleReview = new StyleReviewService(storage, lark, cfgStore);
 
-    // 1. Verify sample collection filters out manual_replied & collects project brief snapshots
+    // Seed a cross-month daily recap inside the lookback window (today & 3 days ago)
+    const mem = new MemoryFiles(cfgStore.paths);
+    const todayDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    const threeDaysAgoDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(
+      new Date(Date.now() - 3 * 24 * 3600 * 1000),
+    );
+    mem.upsertDailyRecap({
+      dateLabel: threeDaysAgoDate,
+      items: [{ topic: "网关修复", detail: "合入网关缓冲泄漏修复补丁" }],
+    });
+    mem.upsertDailyRecap({
+      dateLabel: todayDate,
+      items: [{ topic: "回归验证", detail: "确认缓冲泄漏问题已闭环" }],
+    });
+
+    // 1. Verify sample collection filters out manual_replied & collects project brief snapshots + recent daily recap
     const samples = await styleReview.collectStyleSamples({ days: 7, includeSamples: true });
     expect(samples.stats.draftRejects).toBe(1);
     expect(samples.draftFeedback?.rejects.map((r) => r.draftId)).toEqual([dNoise.draftId]);
     expect(samples.projectBriefSnapshots?.[0]?.project).toBe("ALPHA");
     expect(samples.projectBriefSnapshots?.[0]?.openRisks).toContain("网关缓冲泄漏");
+    expect(samples.recentDailyExcerpt).toContain("合入网关缓冲泄漏修复补丁");
+    expect(samples.recentDailyExcerpt).toContain("确认缓冲泄漏问题已闭环");
 
     // 2. Save & selectively apply STYLE.md ignore rule + project brief risk cleanup
     const { proposal } = await styleReview.saveAndPushProposal({

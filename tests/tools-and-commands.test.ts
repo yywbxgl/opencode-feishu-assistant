@@ -183,7 +183,7 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     for (const d of tempDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   });
 
-  it("registers all 17 feishu tools under codemode namespace and physically excludes any direct external send tool", async () => {
+  it("registers all 19 feishu tools under codemode namespace and physically excludes any direct external send tool", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-tools-schema-"));
     tempDirs.push(dir);
     const { runtime } = createFakeRuntime(dir, async () => ({
@@ -205,6 +205,7 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
       "get_message_context",
       "download_message_resource",
       "search_project_chat",
+      "read_daily_recap",
       "create_draft",
       "list_drafts",
       "list_feed_tags",
@@ -569,6 +570,15 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     expect(fs.readFileSync(path.join(runtime.configStore.paths.dailyDir, "2026-12.md"), "utf8")).toContain(
       "完成 SOMEIP 路由表联调",
     );
+
+    // 8b. read_daily_recap searches archived monthly personal recaps deterministically
+    const readRecapRes = await invokeTool(tools, "read_daily_recap", {
+      query: "SOMEIP 路由表",
+    });
+    expect(readRecapRes.ok).toBe(true);
+    expect(readRecapRes.returned).toBe(1);
+    expect(String(readRecapRes.markdown)).toContain("## 2026-12-27");
+    expect(String(readRecapRes.markdown)).toContain("SOMEIP 路由表联调");
 
     // 9. collect_style_samples + save_style_proposal (must NOT overwrite STYLE.md directly)
     const styleBefore = fs.readFileSync(runtime.configStore.paths.stylePath, "utf8");

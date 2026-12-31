@@ -180,6 +180,52 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
     expect(skipped.action).toBe("skipped_empty");
   });
 
+  it("queries daily/YYYY-MM.md across month boundaries by days, date range, month, and keywords", () => {
+    const home = makeTmpHome();
+    const paths = resolveAssistantPaths(home);
+    const mem = new MemoryFiles(paths);
+
+    mem.upsertDailyRecap({
+      dateLabel: "2026-11-28",
+      items: [{ topic: "接口评审", detail: "与测试组评审诊断接口字段" }],
+    });
+    mem.upsertDailyRecap({
+      dateLabel: "2026-11-30",
+      items: [{ topic: "版本封板", detail: "确认 DoIP 网关版本封板节奏" }],
+    });
+    mem.upsertDailyRecap({
+      dateLabel: "2026-12-01",
+      items: [{ topic: "日志排查", detail: "排查 OTA 刷写超时问题" }],
+    });
+    mem.upsertDailyRecap({
+      dateLabel: "2026-12-02",
+      items: [{ topic: "周例会", detail: "参加架构例会同步 DoIP 回归结果" }],
+    });
+
+    // Cross-month lookback at start of month: 2026-12-02 with days=4 => 2026-11-29..2026-12-02
+    const recent = mem.queryDailyRecap({
+      days: 4,
+      timezone: "Asia/Shanghai",
+      now: new Date("2026-12-02T10:00:00+08:00"),
+    });
+    expect(recent.sections.map((s) => s.date)).toEqual(["2026-12-02", "2026-12-01", "2026-11-30"]);
+    expect(recent.scannedMonths).toEqual(["2026-12", "2026-11"]);
+    expect(recent.markdown).toContain("## 2026-11-30");
+
+    // Multi-token case-insensitive keyword search across all months
+    const byQuery = mem.queryDailyRecap({ query: "doip 回归" });
+    expect(byQuery.sections.map((s) => s.date)).toEqual(["2026-12-02"]);
+    expect(byQuery.totalMatched).toBe(1);
+
+    // Explicit month filter & date range filter
+    const novOnly = mem.queryDailyRecap({ month: "2026-11" });
+    expect(novOnly.sections.map((s) => s.date)).toEqual(["2026-11-30", "2026-11-28"]);
+
+    const ranged = mem.queryDailyRecap({ sinceDate: "2026-11-30", untilDate: "2026-12-01", limit: 1 });
+    expect(ranged.totalMatched).toBe(2);
+    expect(ranged.sections.map((s) => s.date)).toEqual(["2026-12-01"]);
+  });
+
   it("preserves legitimate STYLE.md glossary/contact entries containing '暂无' during round-trip", () => {
     const home = makeTmpHome();
     const paths = resolveAssistantPaths(home);
