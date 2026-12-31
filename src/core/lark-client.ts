@@ -1026,13 +1026,13 @@ export class LarkCliClient {
       "--message-id",
       params.messageId,
       "--text",
-      params.text,
+      "-",
       "--format",
       "json",
     ];
     if (params.replyInThread) args.push("--reply-in-thread");
     if (params.idempotencyKey) args.push("--idempotency-key", params.idempotencyKey.slice(0, 50));
-    const payload = await this.runJson(args);
+    const payload = await this.runJson(args, { stdinText: params.text });
     return ((payload.data ?? payload) as Record<string, unknown>);
   }
 

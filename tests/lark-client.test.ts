@@ -319,4 +319,44 @@ describe("LarkCliClient", () => {
     // Second call must hit cache (only 1 chats.get call total)
     expect(observedArgs.filter((a) => a.includes("chats") && a.includes("get"))).toHaveLength(1);
   });
+
+  it("passes replyAsUser text via stdin (--text -) so @-prefixed replies are not treated as file paths", async () => {
+    const observedCalls: Array<{ args: string[]; stdinText?: string }> = [];
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
+      observedCalls.push({ args, stdinText: opts.stdinText });
+      return {
+        code: 0,
+        stdout: '{"ok":true,"data":{"message_id":"om_reply_ok"}}',
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const res = await client.replyAsUser({
+      messageId: "om_src_1",
+      text: "@Alice 已处理",
+      replyInThread: true,
+      idempotencyKey: "send-drf_test",
+    });
+
+    expect(res.message_id).toBe("om_reply_ok");
+    expect(observedCalls).toHaveLength(1);
+    expect(observedCalls[0]?.args).toEqual([
+      "im",
+      "+messages-reply",
+      "--as",
+      "user",
+      "--message-id",
+      "om_src_1",
+      "--text",
+      "-",
+      "--format",
+      "json",
+      "--reply-in-thread",
+      "--idempotency-key",
+      "send-drf_test",
+    ]);
+    expect(observedCalls[0]?.stdinText).toBe("@Alice 已处理");
+  });
 });

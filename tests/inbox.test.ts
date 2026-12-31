@@ -8,7 +8,11 @@ import type { CognitiveRuntime } from "../src/core/cognition.js";
 import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
 import { AssistantStorage } from "../src/core/storage.js";
 import { hasSelfReplyAfter, isAtAllOnly } from "../src/modules/inbox/filters.js";
-import { InboxService, type SessionLauncher } from "../src/modules/inbox/service.js";
+import {
+  formatGroupSenderMention,
+  InboxService,
+  type SessionLauncher,
+} from "../src/modules/inbox/service.js";
 
 describe("Inbox module (poll, @all zero-token push, triage dispatch & card approval)", () => {
   const tempDirs: string[] = [];
@@ -1220,5 +1224,117 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(recAfter.reconciled).toBe(1);
     expect(storage.getDraft(draft.draftId)?.status).toBe("rejected");
     expect(storage.getDraft(draft.draftId)?.rejectReason).toBe("manual_replied");
+  });
+
+  it("converts @<senderName> into native Feishu <at> tag for group replies while keeping readable text in draft & card", async () => {
+    expect(
+      formatGroupSenderMention("@Alice 已处理", {
+        chatType: "group",
+        senderId: "ou_alice_1",
+        senderName: "Alice",
+      }),
+    ).toBe('<at user_id="ou_alice_1">Alice</at> 已处理');
+
+    expect(
+      formatGroupSenderMention("收到，@张三 已处理", {
+        chatType: "group",
+        senderId: "ou_zs_1",
+        senderName: "张三",
+      }),
+    ).toBe('收到，<at user_id="ou_zs_1">张三</at> 已处理');
+
+    // Guardrails: p2p chats, emails, longer ASCII names, and other names remain untouched
+    expect(
+      formatGroupSenderMention("@Alice 已处理", {
+        chatType: "p2p",
+        senderId: "ou_alice_1",
+        senderName: "Alice",
+      }),
+    ).toBe("@Alice 已处理");
+    expect(
+      formatGroupSenderMention("联系 dev@Alice.com 或 @AliceSmith 和 @Bob", {
+        chatType: "group",
+        senderId: "ou_alice_1",
+        senderName: "Alice",
+      }),
+    ).toBe("联系 dev@Alice.com 或 @AliceSmith 和 @Bob");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-mention-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    let sentReplyStdin = "";
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args, opts) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-reply")) {
+        sentReplyStdin = opts.stdinText ?? "";
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, data: { message_id: "om_group_reply_1" } }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+chat-messages-list")) {
+        return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: [] } }), stderr: "", timedOut: false };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, data: { message_id: "om_card_mention", external: false } }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+    const router = new CardActionRouter(storage, lark, { selfOpenId: "ou_me" });
+    inbox.registerCardHandlers(router);
+
+    const { draft } = await inbox.createAndPushDraft({
+      messageId: "om_grp_orig_1",
+      chatId: "oc_grp_1",
+      chatType: "group",
+      chatName: "Core Dev Group",
+      senderId: "ou_alice_1",
+      senderName: "Alice",
+      originalContent: "请帮忙流转下状态",
+      analysis: "需要回复状态已流转",
+      replyText: "已处理",
+      analysisSessionId: "ses_mention_1",
+    });
+
+    const res = await router.handleRawEvent({
+      event_id: "evt_group_mention_send",
+      operator_id: "ou_me",
+      token: "tok_grp_1",
+      action_name: `send__${draft.draftId}`,
+      action_value: JSON.stringify({ action: "draft:send", draft_id: draft.draftId }),
+      form_value: JSON.stringify({ reply_text: "@Alice 已处理" }),
+    });
+
+    expect(res.ok).toBe(true);
+    expect(sentReplyStdin).toBe('<at user_id="ou_alice_1">Alice</at> 已处理');
+    const sentDraft = storage.getDraft(draft.draftId);
+    expect(sentDraft?.replyText).toBe("@Alice 已处理");
+    const updatedCardJson = JSON.stringify(res.updatedCard);
+    expect(updatedCardJson).toContain("@Alice 已处理");
+    expect(updatedCardJson).not.toContain("<at user_id=");
   });
 });

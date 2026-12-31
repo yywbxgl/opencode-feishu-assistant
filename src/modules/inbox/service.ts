@@ -67,6 +67,35 @@ export interface PollInboxResult {
   cursorUsed: string;
 }
 
+function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeXmlText(input: string): string {
+  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * Convert plain-text `@<senderName>` mentions in group replies into Feishu's
+ * native `<at user_id="ou_xxx">name</at>` tag so the original sender receives
+ * a real @mention notification without extra API lookups or name ambiguity.
+ */
+export function formatGroupSenderMention(
+  text: string,
+  draft: Pick<DraftRecord, "chatType" | "senderId" | "senderName">,
+): string {
+  if (draft.chatType !== "group") return text;
+  const senderId = draft.senderId.trim();
+  const senderName = draft.senderName.trim();
+  if (!/^ou_[a-zA-Z0-9_-]+$/.test(senderId) || !senderName) return text;
+
+  const escapedName = escapeRegExp(senderName);
+  const trailingGuard = /[a-zA-Z0-9_]$/.test(senderName) ? "(?![a-zA-Z0-9_])" : "";
+  const pattern = new RegExp(`(?<![a-zA-Z0-9_.-])@${escapedName}${trailingGuard}`, "g");
+  const mentionTag = `<at user_id="${senderId}">${escapeXmlText(senderName)}</at>`;
+  return text.replace(pattern, mentionTag);
+}
+
 const DEFAULT_INBOX_LOOKBACK_MINUTES = 5;
 const INBOX_CURSOR_OVERLAP_SECONDS = 180;
 const DEFAULT_MAX_MESSAGES_PER_POLL = 10;
@@ -873,10 +902,11 @@ export class InboxService {
 
       const editedText = String(event.formValue.reply_text ?? "").trim();
       const finalText = editedText || draft.replyText;
+      const outgoingText = formatGroupSenderMention(finalText, draft);
 
       const sentInfo = await this.lark.replyAsUser({
         messageId: draft.messageId,
-        text: finalText,
+        text: outgoingText,
         replyInThread: draft.replyInThread,
         idempotencyKey: `send-${draft.draftId}`,
       });
