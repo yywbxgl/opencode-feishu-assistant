@@ -23,6 +23,8 @@
   <a href="#how-it-works">How It Works</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#commands">Commands</a> ·
+  <a href="./docs/guide.md">Guide & FAQ</a> ·
+  <a href="./docs/configuration.md">Configuration</a> ·
   <a href="#star-history">Star History</a>
 </p>
 
@@ -108,6 +110,8 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
 
 > All four core modules (**Inbox Triage**, **Group Memory**, **Daily Digest**, and **Style Learning**, plus **Bot DM**) are enabled by default out of the box for your signed-in Feishu account. Run `/feishu-init` anytime to review modules, opt into Feishu flag-trigger (`flagTrigger`), map/exclude chat tags (or fall back to pinned chats), or auto-scan optional local `codebases`.
 >
+> 📖 See **[Usage Guide & FAQ](./docs/guide.md)** for Feishu permissions/events, mobile commands, and troubleshooting, or **[Configuration Reference](./docs/configuration.md)** for the full `config.json` schema.
+>
 > 💡 **Works even better with `opencode-mem`:** Pairing this plugin with **`opencode-mem`** delivers stronger long-term personal-assistant evolution with zero overlap — `opencode-mem` manages cross-project personal memory and dreaming across your OpenCode sessions, while `opencode-feishu-assistant` focuses cleanly on Feishu communication style (`STYLE.md`), local group archive, daily recaps (`daily/YYYY-MM.md`), and living project docs (`projects/*.md`).
 
 ---
@@ -126,7 +130,7 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
 
 ## Privacy & Local Data
 
-- **Your data stays local:** Personal settings and local chat cache live exclusively in `~/.config/opencode-feishu-assistant/` (customizable via `FEISHU_ASSISTANT_HOME`), completely separate from the plugin package.
+- **Your data stays local:** Personal settings and local chat cache live exclusively in `~/.config/opencode-feishu-assistant/` (customizable via `FEISHU_ASSISTANT_HOME`), completely separate from the plugin package. See the **[Configuration Reference](./docs/configuration.md)** for the full `config.json` schema, defaults, and tuning recipes.
 - **No silent actions:** External messages are never sent by the AI directly, and `STYLE.md` is never overwritten without your confirmation.
 - **Native OpenCode permissions, anti-bypass guardrails & model control:** Out of the box, `feishu-assistant` adds default `ask` guardrails for direct `*lark-cli*` shell invocations and the `lark-im` skill (without downgrading stricter user `deny` rules), and background sessions already notify you via Feishu bot DM + OpenCode Mobile Push whenever permission approval is required. To also guard all other agents/subagents against direct CLI sends or customize the L2 research model, configure `~/.config/opencode/opencode.jsonc` directly (L1 stateless tasks automatically follow OpenCode's top-level `model`):
 

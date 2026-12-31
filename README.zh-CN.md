@@ -23,6 +23,8 @@
   <a href="#工作原理">工作原理</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#内置命令">内置命令</a> ·
+  <a href="./docs/guide.zh-CN.md">使用与排障</a> ·
+  <a href="./docs/configuration.zh-CN.md">配置说明</a> ·
   <a href="#star-history">Star 趋势</a>
 </p>
 
@@ -108,6 +110,8 @@ flowchart LR
 
 > 四大核心模块（**收件箱自动分诊**、**群聊记忆**、**每日晚报**、**风格学习**，以及**机器人双向私聊**）均默认全开、单账户开箱即用；运行 `/feishu-init` 可一轮完成模块开关调整、开启小红旗交办（`flagTrigger`）、自动拟定标签映射/置顶群兜底，以及可选自动扫描本地代码库（`codebases`）。
 >
+> 📖 更多飞书权限与事件清单、手机端用法与常见排障见 **[使用指南与排障 FAQ](./docs/guide.zh-CN.md)**；完整字段与调优示例见 **[配置说明手册](./docs/configuration.zh-CN.md)**。
+>
 > 💡 **推荐配合 `opencode-mem` 使用**：同时安装 **`opencode-mem`** 插件可获得更强的个人助手长期进化效果，且两者职责清晰、零冲突——`opencode-mem` 负责 OpenCode 会话级的跨项目个人长期记忆与定期整理，本插件则专注飞书沟通风格（`STYLE.md`）、本地群聊归档、个人日报（`daily/YYYY-MM.md`）与项目活文档（`projects/*.md`）。
 
 ---
@@ -126,7 +130,7 @@ flowchart LR
 
 ## 隐私与本地数据
 
-- **数据完全留在本地**：所有个人配置与本地聊天缓存都保存在 `~/.config/opencode-feishu-assistant/`（可通过 `FEISHU_ASSISTANT_HOME` 自定义），与插件代码完全隔离。
+- **数据完全留在本地**：所有个人配置与本地聊天缓存都保存在 `~/.config/opencode-feishu-assistant/`（可通过 `FEISHU_ASSISTANT_HOME` 自定义），与插件代码完全隔离。完整字段含义、默认值与常见调优示例见 **[配置说明手册](./docs/configuration.zh-CN.md)**。
 - **绝不静默操作**：AI 无法绕过你向任何外部会话发送消息，也不会在你未确认的情况下改写你的 `STYLE.md`。
 - **原生 OpenCode 权限隔离、防绕过守卫与模型配置**：插件内置默认安全守卫——`feishu-assistant` 对通过 Shell 直接调用 `*lark-cli*` 或加载 `lark-im` 技能默认要求人工确认（`ask`，且不降级用户自定义的 `deny` 规则），后台会话触发权限确认时会通过飞书机器人与 OpenCode 手机 App 通知你。如需进一步收紧全局任意代理/子代理的外发命令，或单独指定 L2 深度调研模型，直接在 `~/.config/opencode/opencode.jsonc` 配置即可（L1 无状态任务会自动跟随 OpenCode 顶层 `model`）：
 
