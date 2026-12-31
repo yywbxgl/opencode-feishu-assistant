@@ -22,6 +22,45 @@ import { MemoryFiles } from "./memory-files.js";
 import { AssistantScheduler } from "./scheduler.js";
 import { AssistantStorage } from "./storage.js";
 
+const WEEKDAY_LABELS: Record<string, string> = {
+  "0": "周日",
+  "1": "周一",
+  "2": "周二",
+  "3": "周三",
+  "4": "周四",
+  "5": "周五",
+  "6": "周六",
+  "7": "周日",
+};
+
+export function formatIntervalHint(seconds: number): string {
+  if (seconds >= 3600 && seconds % 3600 === 0) return `每 ${seconds / 3600} 小时`;
+  if (seconds >= 60 && seconds % 60 === 0) return `每 ${seconds / 60} 分钟`;
+  return `每 ${seconds} 秒`;
+}
+
+export function formatCronHint(cron: string): string {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5) return cron.trim();
+  const [min, hour, dom, mon, dow] = parts as [string, string, string, string, string];
+
+  const stepMin = min.match(/^\*\/(\d+)$/);
+  if (stepMin && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+    return `每 ${stepMin[1]} 分钟`;
+  }
+  const stepHour = hour.match(/^\*\/(\d+)$/);
+  if (min === "0" && stepHour && dom === "*" && mon === "*" && dow === "*") {
+    return `每 ${stepHour[1]} 小时`;
+  }
+  if (/^\d{1,2}$/.test(min) && /^\d{1,2}$/.test(hour) && dom === "*" && mon === "*") {
+    const time = `${hour.padStart(2, "0")}:${min.padStart(2, "0")}`;
+    if (dow === "*") return `每天 ${time}`;
+    if (dow === "1-5") return `工作日 ${time}`;
+    if (WEEKDAY_LABELS[dow]) return `每${WEEKDAY_LABELS[dow]} ${time}`;
+  }
+  return cron.trim();
+}
+
 const LEASE_KEY = "feishu-assistant-leader";
 const LEASE_TTL_MS = 30_000;
 const LEASE_RENEW_MS = 10_000;
@@ -183,19 +222,16 @@ class AssistantRuntimeImpl implements AssistantRuntime {
           const botStatus = this.botRouter.getStatus();
           const cardOnline = this.cardRouter.isRunning();
           const l1Ready = Boolean(this.cognitiveRuntime?.hasStatelessGeneration());
-          const tagRuleCount = Object.keys(cfg.modules.archive.tagRules).length;
           const codebaseNames = cfg.codebases.map((c) => c.name);
-
           const snapshotById = new Map(this.scheduler.getSnapshots().map((j) => [j.id, j]));
-          const formatJob = (jobId: string, label: string): string => {
+
+          const formatModuleBadge = (enabled: boolean, jobId: string): string => {
+            if (!enabled) return "⚪ 关";
             const j = snapshotById.get(jobId);
-            if (!j) return `${label} ⚪`;
-            if (!j.enabled) return `${label} ⚪关`;
-            if (j.running) return `${label} 🔄`;
-            if (!j.lastRun) return `${label} ⏳`;
-            if (j.lastRun.status === "error") return `${label} ❌(${j.lastRun.consecutiveErrors})`;
-            if (j.lastRun.status === "skipped") return `${label} ⏭️`;
-            return `${label} ✅`;
+            if (!j) return "✅";
+            if (j.running) return "🔄 运行中";
+            if (j.lastRun?.status === "error") return `❌ 失败(${j.lastRun.consecutiveErrors})`;
+            return "✅";
           };
 
           const lines: string[] = [
@@ -203,35 +239,104 @@ class AssistantRuntimeImpl implements AssistantRuntime {
             "",
             "【运行态】",
             `• 角色：${this.leader ? "Leader（运行中）" : "Follower（待机）"}`,
-            `• 状态：L1 ${l1Ready ? "✅" : "⚠️"} | 卡片 ${cardOnline ? "✅" : "⚠️"} | 私聊 ${botStatus.running ? "✅" : "⚪"}`,
+            `• 服务：L1 ${l1Ready ? "✅" : "⚠️"} | 卡片 ${cardOnline ? "✅" : "⚠️"} | 私聊 ${botStatus.running ? "✅" : "⚪"}`,
           ];
           if (!botStatus.running && botStatus.unavailableReason) {
             lines.push(`• 私聊说明：${botStatus.unavailableReason}`);
           }
 
+          lines.push("", "【模块配置】");
+
+          // 1. Inbox
+          const inbox = cfg.modules.inbox;
+          const inboxBadge = formatModuleBadge(inbox.enabled, "inbox-poll");
           lines.push(
-            "",
-            "【模块开关】",
-            cfg.modules.inbox.enabled
-              ? `• 收件箱：✅（小红旗 ${cfg.modules.inbox.flagTrigger ? "开" : "关"}）`
-              : "• 收件箱：⚪ 关",
-            cfg.modules.archive.enabled
-              ? `• 归档：✅（映射 ${tagRuleCount} / 置顶 ${cfg.modules.archive.includeShortcuts ? "开" : "关"}）`
-              : "• 归档：⚪ 关",
-            `• 晚报：${cfg.modules.dailyDigest.enabled ? "✅" : "⚪关"}  |  风格：${cfg.modules.styleReview.enabled ? "✅" : "⚪关"}`,
+            inbox.enabled
+              ? `• 收件箱 ${inboxBadge}（${formatIntervalHint(inbox.pollIntervalSeconds)}）`
+              : `• 收件箱 ${inboxBadge}`,
+          );
+          if (inbox.enabled) {
+            const inboxOpts = [
+              `小红旗 ${inbox.flagTrigger ? "开" : "关"}`,
+              `@所有人 ${inbox.includeAtAll ? "开" : "关"}`,
+            ];
+            if (inbox.activeHours.enabled) {
+              inboxOpts.push(`时段 ${inbox.activeHours.start}-${inbox.activeHours.end}`);
+            }
+            lines.push(`  ${inboxOpts.join(" | ")}`);
+          }
+
+          // 2. Archive
+          const archive = cfg.modules.archive;
+          const archiveBadge = formatModuleBadge(archive.enabled, "archive-sync");
+          lines.push(
+            archive.enabled
+              ? `• 归档 ${archiveBadge}（${formatCronHint(archive.syncCron)}）`
+              : `• 归档 ${archiveBadge}`,
+          );
+          if (archive.enabled) {
+            const mappedProjects = Array.from(
+              new Set(
+                Object.entries(archive.tagRules)
+                  .filter(([, rule]) => rule.enabled !== false)
+                  .map(([tag, rule]) => rule.project?.trim() || tag),
+              ),
+            );
+            if (mappedProjects.length > 0) {
+              const preview =
+                mappedProjects.length <= 6
+                  ? mappedProjects.join(", ")
+                  : `${mappedProjects.slice(0, 6).join(", ")} 等${mappedProjects.length}项`;
+              lines.push(`  项目：${preview}`);
+            } else {
+              lines.push("  项目：按飞书标签自动同步");
+            }
+            const archiveOpts = [
+              `置顶 ${archive.includeShortcuts ? "开" : "关"}`,
+              `保留 ${archive.retentionDays} 天`,
+            ];
+            if (archive.excludeTags.length > 0) {
+              archiveOpts.push(`排除 ${archive.excludeTags.length} 标签`);
+            }
+            lines.push(`  ${archiveOpts.join(" | ")}`);
+          }
+
+          // 3. Daily Digest
+          const digest = cfg.modules.dailyDigest;
+          const digestBadge = formatModuleBadge(digest.enabled, "daily-digest");
+          lines.push(
+            digest.enabled
+              ? `• 晚报 ${digestBadge}（${formatCronHint(digest.cron)}）`
+              : `• 晚报 ${digestBadge}`,
+          );
+          if (digest.enabled) {
+            lines.push(
+              `  项目进展 ${digest.projectBrief.enabled ? "开" : "关"} | 个人回顾 ${digest.personalRecap.enabled ? "开" : "关"}`,
+            );
+          }
+
+          // 4. Style Review
+          const style = cfg.modules.styleReview;
+          const styleBadge = formatModuleBadge(style.enabled, "style-review");
+          lines.push(
+            style.enabled
+              ? `• 风格 ${styleBadge}（${formatCronHint(style.cron)}）`
+              : `• 风格 ${styleBadge}`,
+          );
+          if (style.enabled) {
+            lines.push(`  回看近 ${style.lookbackDays} 天`);
+          }
+
+          lines.push(
             "",
             "【本地代码库】",
             codebaseNames.length > 0
               ? `• ${codebaseNames.length} 个：${codebaseNames.join(", ")}`
               : "• 未配置",
             "",
-            "【定时任务】",
-            `• ${formatJob("inbox-poll", "收件箱")}  |  ${formatJob("archive-sync", "归档")}`,
-            `• ${formatJob("daily-digest", "晚报")}    |  ${formatJob("style-review", "风格")}`,
-            "",
             "【数据统计】",
-            `• 待审：草稿 ${stats.pendingDrafts} 条 / 风格 ${stats.pendingProposals} 份`,
-            `• 沉淀：消息 ${stats.archivedMessages} 条 / 文档 ${stats.projectBriefs} 份`,
+            `• 待审：草稿 ${stats.pendingDrafts} 条 | 风格 ${stats.pendingProposals} 份`,
+            `• 沉淀：消息 ${stats.archivedMessages} 条 | 文档 ${stats.projectBriefs} 份`,
           );
 
           return lines.join("\n");

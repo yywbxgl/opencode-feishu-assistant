@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CognitiveRuntime } from "../src/core/cognition.js";
-import { acquireSharedRuntime } from "../src/core/coordinator.js";
+import { acquireSharedRuntime, formatCronHint, formatIntervalHint } from "../src/core/coordinator.js";
 
 describe("RuntimeCoordinator (cross-location singleton)", () => {
   const tempDirs: string[] = [];
@@ -186,11 +186,26 @@ describe("RuntimeCoordinator (cross-location singleton)", () => {
         expect(sendTextSpy).toHaveBeenCalledTimes(1);
         expect(statusReply.replyText).toContain("【运行态】");
         expect(statusReply.replyText).toContain("卡片 ✅");
-        expect(statusReply.replyText).toContain("小红旗 开");
-        expect(statusReply.replyText).toContain("映射 1");
+        expect(statusReply.replyText).toContain("【模块配置】");
+        expect(statusReply.replyText).toContain("收件箱 ✅（每 1 分钟）");
+        expect(statusReply.replyText).toContain("小红旗 开 | @所有人 开");
+        expect(statusReply.replyText).toContain("归档 ✅（每 15 分钟）");
+        expect(statusReply.replyText).toContain("项目：DEMO");
+        expect(statusReply.replyText).toContain("置顶 关 | 保留 180 天");
+        expect(statusReply.replyText).toContain("晚报 ✅（每天 22:00）");
+        expect(statusReply.replyText).toContain("风格 ✅（每周五 14:00）");
         expect(statusReply.replyText).toContain("1 个：demo-repo");
-        expect(statusReply.replyText).toContain("【定时任务】");
         expect(statusReply.replyText).toContain("【数据统计】");
+        expect(statusReply.replyText).not.toContain("【定时任务】");
+
+        expect(formatIntervalHint(30)).toBe("每 30 秒");
+        expect(formatIntervalHint(60)).toBe("每 1 分钟");
+        expect(formatIntervalHint(3600)).toBe("每 1 小时");
+        expect(formatCronHint("*/15 * * * *")).toBe("每 15 分钟");
+        expect(formatCronHint("0 22 * * *")).toBe("每天 22:00");
+        expect(formatCronHint("30 9 * * 1-5")).toBe("工作日 09:30");
+        expect(formatCronHint("0 14 * * 5")).toBe("每周五 14:00");
+        expect(formatCronHint("0 9 1 * *")).toBe("0 9 1 * *");
       } finally {
         release();
       }
