@@ -20,16 +20,6 @@ export const LocalCodebaseSchema = z.object({
 
 export type LocalCodebaseConfig = z.infer<typeof LocalCodebaseSchema>;
 
-export const FeishuWikiSourceSchema = z.object({
-  name: z.string().min(1),
-  profile: z.string().default("default"),
-  spaceId: z.string().default(""),
-  keywords: z.array(z.string()).default([]),
-  description: z.string().default(""),
-});
-
-export type FeishuWikiSourceConfig = z.infer<typeof FeishuWikiSourceSchema>;
-
 export const InboxModuleSchema = z.object({
   enabled: z.boolean().default(true),
   pollIntervalSeconds: z.number().int().min(15).max(3600).default(60),
@@ -99,11 +89,6 @@ export const BotChatModuleSchema = z.object({
 
 export type BotChatModuleConfig = z.infer<typeof BotChatModuleSchema>;
 
-export const KnowledgeSourcesSchema = z.object({
-  localCodebases: z.array(LocalCodebaseSchema).default([]),
-  feishuWikis: z.array(FeishuWikiSourceSchema).default([]),
-});
-
 export const StyleProfileSchema = z.object({
   ownerName: z.string().default(""),
   language: z.string().default("简体中文"),
@@ -124,7 +109,6 @@ export const StyleProfileSchema = z.object({
 
 export const LarkConfigSchema = z.object({
   cliPath: z.string().optional(),
-  defaultProfile: z.string().default("default"),
 });
 
 export const RuntimeConfigSchema = z.object({
@@ -154,13 +138,12 @@ export const AssistantConfigSchema = z.object({
       styleReview: StyleReviewModuleSchema.parse({}),
       botChat: BotChatModuleSchema.parse({}),
     })),
-  knowledgeSources: KnowledgeSourcesSchema.default(() => KnowledgeSourcesSchema.parse({})),
+  codebases: z.array(LocalCodebaseSchema).default([]),
   runtime: RuntimeConfigSchema.default(() => RuntimeConfigSchema.parse({})),
 });
 
 export type AssistantConfig = z.infer<typeof AssistantConfigSchema>;
 export type StyleProfile = z.infer<typeof StyleProfileSchema>;
-export type KnowledgeSources = z.infer<typeof KnowledgeSourcesSchema>;
 
 export function createDefaultConfig(): AssistantConfig {
   return AssistantConfigSchema.parse({});

@@ -25,8 +25,11 @@ describe("Config schema & ConfigStore", () => {
     expect(cfg.modules.dailyDigest.personalRecap.enabled).toBe(true);
     expect(cfg.modules.styleReview.enabled).toBe(true);
     expect(cfg.modules.botChat.enabled).toBe(true);
+    expect(cfg.codebases).toEqual([]);
     expect(cfg.runtime.mobilePush).toBe(true);
     expect("security" in cfg).toBe(false);
+    expect("knowledgeSources" in cfg).toBe(false);
+    expect("defaultProfile" in cfg.lark).toBe(false);
     expect("model" in cfg.runtime).toBe(false);
     expect("fastModel" in cfg.runtime).toBe(false);
   });

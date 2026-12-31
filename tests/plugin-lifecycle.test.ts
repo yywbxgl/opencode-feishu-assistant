@@ -262,8 +262,8 @@ describe("Plugin Top-Level Entrypoint & Lifecycle (src/index.ts)", () => {
       })}\n`,
     );
 
-    await waitForCondition(() => botReplies.some((t) => t.includes("Leader（后台运行中）")));
-    expect(botReplies.at(-1)).toContain("待审草稿 0 条");
+    await waitForCondition(() => botReplies.some((t) => t.includes("Leader（运行中）")));
+    expect(botReplies.at(-1)).toContain("草稿 0 条");
 
     // 5. Dispose cleans up listeners and releases leader lease
     if (typeof dispose === "function") dispose();

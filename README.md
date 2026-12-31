@@ -41,7 +41,7 @@ A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches u
   Automatically skips messages you already read or replied to, ignores bots, debounces and batches consecutive P2P messages from the same chat into a single approval card, silently greys out outdated drafts (and blocks duplicate sends) if you already replied manually in the original chat, forwards `@All` announcements cleanly with zero AI tokens, disables one-click sending for external cross-company chats, and optionally supports `modules.inbox.flagTrigger` (off by default) so flagging any read or group message in Feishu hands it to the assistant and auto-cancels the flag once accepted.
 
 - 🏷️ **Tag-Based Group Memory**
-  Syncs project groups right from your existing **Feishu chat tags** into a fast local search index. Need to track a new project group or mute an old one? Just drag it between tags in Feishu — no config file editing required.
+  Syncs project groups right from your existing **Feishu chat tags** into a fast local search index (or falls back to pinned chats via `includeShortcuts` if you don't use tags yet). Need to track a new project group or mute an old one? Just drag it between tags in Feishu — no config file editing required.
 
 - 🌙 **Two Clean Daily Digests Every Evening**
   Delivers two separate evening summaries to your Feishu: a **Project Progress Digest** (saved to local `projects/*.md`) and a **Personal Work Recap** (archived newest-first in monthly `daily/YYYY-MM.md`) built from what you actually sent and meetings you actually attended — factual, concise, and free of nagging to-do lists.
@@ -106,7 +106,7 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
    /feishu-init
    ```
 
-> All four core modules (**Inbox Triage**, **Group Memory**, **Daily Digest**, and **Style Learning**, plus **Bot DM**) are enabled by default out of the box. You can review or disable any module anytime via `/feishu-init`.
+> All four core modules (**Inbox Triage**, **Group Memory**, **Daily Digest**, and **Style Learning**, plus **Bot DM**) are enabled by default out of the box for your signed-in Feishu account. Run `/feishu-init` anytime to review modules, opt into Feishu flag-trigger (`flagTrigger`), map/exclude chat tags (or fall back to pinned chats), or auto-scan optional local `codebases`.
 >
 > 💡 **Works even better with `opencode-mem`:** Pairing this plugin with **`opencode-mem`** delivers stronger long-term personal-assistant evolution with zero overlap — `opencode-mem` manages cross-project personal memory and dreaming across your OpenCode sessions, while `opencode-feishu-assistant` focuses cleanly on Feishu communication style (`STYLE.md`), local group archive, daily recaps (`daily/YYYY-MM.md`), and living project docs (`projects/*.md`).
 
@@ -116,8 +116,8 @@ Please read https://raw.githubusercontent.com/yywbxgl/opencode-feishu-assistant/
 
 | Command | What It Does |
 | :--- | :--- |
-| `/feishu-init` | Interactive setup wizard (check login, pick chat tags, toggle features) |
-| `/feishu-status` | View assistant health, enabled modules, and recent runs |
+| `/feishu-init` | One-round interactive setup wizard (check `lark-cli` login, toggle modules & `flagTrigger`, map/exclude chat tags or fall back to pinned chats, auto-scan optional local `codebases`, and bootstrap `STYLE.md`) |
+| `/feishu-status` | View assistant health, enabled modules, archive tag rules, configured `codebases`, and recent runs |
 | `/feishu-triage` | Check your inbox and draft replies right now |
 | `/feishu-digest` | Generate today's project & personal digest now (supports `YYYY-MM-DD`) |
 | `/feishu-style` | Run a weekly style and stale project-brief cleanup review and send a checklist card |

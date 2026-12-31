@@ -9,6 +9,7 @@ import {
   parseDailyRecapMarkdown,
   parseStyleMarkdown,
   renderStyleMarkdown,
+  sanitizeProjectFileName,
   upsertDailyRecapMarkdown,
 } from "../src/core/memory-files.js";
 
@@ -93,6 +94,24 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
     expect(path.basename(p1)).toBe("ALPHA_SIP.md");
     expect(fs.existsSync(idx)).toBe(true);
     expect(mem.listProjectMarkdownFiles()).toEqual([p1]);
+
+    // Collapses spaces and path separators cleanly without consecutive or leading/trailing underscores
+    expect(sanitizeProjectFileName("  Project A / B  ")).toBe("Project_A_B");
+    expect(sanitizeProjectFileName("Tag  With   Spaces")).toBe("Tag_With_Spaces");
+    expect(sanitizeProjectFileName("///   ")).toBe("project");
+  });
+
+  it("bootstraps STYLE.md with ownerName only when missing and never overwrites existing STYLE.md", () => {
+    const home = makeTmpHome();
+    const paths = resolveAssistantPaths(home);
+    const mem = new MemoryFiles(paths);
+
+    expect(mem.bootstrapStyleIfMissing("Demo User")).toBe(true);
+    expect(mem.loadStyleProfile().ownerName).toBe("Demo User");
+
+    // Subsequent calls must not overwrite existing STYLE.md
+    expect(mem.bootstrapStyleIfMissing("Another Name")).toBe(false);
+    expect(mem.loadStyleProfile().ownerName).toBe("Demo User");
   });
 
   it("upserts monthly daily/YYYY-MM.md newest-first, refreshes existing date in place, and preserves manual edits", () => {

@@ -13,8 +13,8 @@ function atomicWriteUtf8(filePath: string, content: string): void {
 export function sanitizeProjectFileName(project: string): string {
   const cleaned = project
     .trim()
-    .replace(/[\\/:*?"<>|]+/g, "_")
-    .replace(/\s+/g, "_");
+    .replace(/[\\/:*?"<>|\s]+/g, "_")
+    .replace(/^_+|_+$/g, "");
   return cleaned || "project";
 }
 
@@ -379,6 +379,17 @@ export class MemoryFiles {
     const md = renderStyleMarkdown(profile);
     atomicWriteUtf8(this.paths.stylePath, md);
     return this.paths.stylePath;
+  }
+
+  /**
+   * Create an initial `STYLE.md` if it does not exist yet, optionally prefilling `ownerName`.
+   * Never overwrites an existing `STYLE.md`.
+   */
+  bootstrapStyleIfMissing(ownerName?: string): boolean {
+    if (fs.existsSync(this.paths.stylePath)) return false;
+    const defaults = StyleProfileSchema.parse(ownerName?.trim() ? { ownerName: ownerName.trim() } : {});
+    this.saveStyleProfile(defaults);
+    return true;
   }
 
   readStyleMarkdown(): string {

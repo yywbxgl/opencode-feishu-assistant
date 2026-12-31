@@ -260,7 +260,6 @@ const DEFAULT_LARK_TIMEOUT_MS = 45_000;
 export class LarkCliClient {
   private readonly config: {
     cliPath?: string;
-    defaultProfile: string;
     timeoutMs: number;
     retryTransientTimeouts: boolean;
   };
@@ -284,7 +283,6 @@ export class LarkCliClient {
   ) {
     this.config = {
       cliPath: config?.cliPath,
-      defaultProfile: config?.defaultProfile ?? "default",
       timeoutMs: opts?.timeoutMs ?? DEFAULT_LARK_TIMEOUT_MS,
       retryTransientTimeouts: opts?.retryTransientTimeouts ?? true,
     };
@@ -302,12 +300,10 @@ export class LarkCliClient {
 
   async runJson(
     args: string[],
-    opts?: { stdinText?: string; profile?: string; timeoutMs?: number },
+    opts?: { stdinText?: string; timeoutMs?: number },
   ): Promise<Record<string, unknown>> {
     const exe = this.resolveCli();
-    const profile = opts?.profile ?? this.config.defaultProfile;
-    const fullArgs =
-      profile && profile !== "default" ? ["--profile", profile, ...args] : [...args];
+    const fullArgs = [...args];
     const timeoutMs = opts?.timeoutMs ?? this.config.timeoutMs;
     const retryEnabled = this.config.retryTransientTimeouts;
     const maxTimeoutAttempts = retryEnabled ? 2 : 1;
@@ -1145,28 +1141,22 @@ export class LarkCliClient {
     docFormat?: "xml" | "markdown" | "im-markdown";
     scope?: "full" | "outline" | "range" | "keyword" | "section";
     startBlockId?: string;
-    profile?: string;
   }): Promise<Record<string, unknown>> {
     const args = ["docs", "+fetch", "--doc", params.docRef, "--as", "user"];
     if (params.detail) args.push("--detail", params.detail);
     if (params.docFormat) args.push("--doc-format", params.docFormat);
     if (params.scope) args.push("--scope", params.scope);
     if (params.startBlockId) args.push("--start-block-id", params.startBlockId);
-    return this.runJson(args, { profile: params.profile });
+    return this.runJson(args);
   }
 
   // -------------------------------------------------------------------------
   // Event Consumer Process (`card.action.trigger`)
   // -------------------------------------------------------------------------
 
-  private buildProfileArgs(args: string[], profile?: string): string[] {
-    const resolved = profile ?? this.config.defaultProfile;
-    return resolved && resolved !== "default" ? ["--profile", resolved, ...args] : [...args];
-  }
-
   spawnCardEventConsumer(): ChildProcessWithoutNullStreams {
     const exe = this.resolveCli();
-    return spawn(exe, this.buildProfileArgs(["event", "consume", "card.action.trigger", "--as", "bot"]), {
+    return spawn(exe, ["event", "consume", "card.action.trigger", "--as", "bot"], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -1174,7 +1164,7 @@ export class LarkCliClient {
 
   spawnBotMessageEventConsumer(): ChildProcessWithoutNullStreams {
     const exe = this.resolveCli();
-    return spawn(exe, this.buildProfileArgs(["event", "consume", "im.message.receive_v1", "--as", "bot"]), {
+    return spawn(exe, ["event", "consume", "im.message.receive_v1", "--as", "bot"], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

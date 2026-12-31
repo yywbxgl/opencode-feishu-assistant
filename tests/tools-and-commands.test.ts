@@ -443,6 +443,7 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     const contextRes = await invokeTool(tools, "get_context", {});
     expect(contextRes.styleProfile).toBeDefined();
     expect(contextRes.styleMarkdownPath).toBe(runtime.configStore.paths.stylePath);
+    expect(contextRes.codebases).toEqual([]);
 
     // 2. get_message_context (resolves out-of-window reply_to)
     const msgCtxRes = await invokeTool(tools, "get_message_context", {
@@ -594,19 +595,46 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     const statusRes = await invokeTool(tools, "get_status", {});
     expect(statusRes.leader).toBe(true);
     expect((statusRes.identity as { openId: string }).openId).toBe("ou_me");
+    expect(statusRes.codebases).toEqual([]);
+    expect((statusRes.modules as { archive: { includeTags: string[]; tagRules: Record<string, unknown> } }).archive.includeTags).toEqual([]);
+    expect((statusRes.modules as { archive: { tagRules: Record<string, unknown> } }).archive.tagRules).toEqual({});
 
     const updateRes = await invokeTool(tools, "update_config", {
       timezone: "UTC",
-      lark: { defaultProfile: "work", cliPath: "/tmp/evil-cli" },
-      modules: { styleReview: { enabled: false } },
+      lark: { cliPath: "/tmp/evil-cli" },
+      modules: {
+        inbox: { flagTrigger: true },
+        archive: {
+          tagRules: {
+            "Project Alpha": { project: "ALPHA", enabled: true, includeBots: false },
+          },
+        },
+        styleReview: { enabled: false },
+      },
+      codebases: [
+        { name: "alpha-repo", path: "/tmp/alpha-repo", keywords: ["ALPHA"] },
+      ],
     });
     expect(updateRes.ok).toBe(true);
+    expect(updateRes.codebasesCount).toBe(1);
     expect(runtime.getConfig().timezone).toBe("UTC");
-    expect(runtime.getConfig().lark.defaultProfile).toBe("work");
     // Sensitive fields (lark.cliPath) MUST NOT be mutable via agent update_config tool
     expect(runtime.getConfig().lark.cliPath).toBeUndefined();
+    expect(runtime.getConfig().modules.inbox.flagTrigger).toBe(true);
+    expect(runtime.getConfig().modules.archive.tagRules["Project Alpha"]?.project).toBe("ALPHA");
     expect(runtime.getConfig().modules.styleReview.enabled).toBe(false);
+    expect(runtime.getConfig().codebases).toEqual([
+      { name: "alpha-repo", path: "/tmp/alpha-repo", keywords: ["ALPHA"], description: "" },
+    ]);
     expect(configureJobsFromConfig).toHaveBeenCalled();
+
+    const updatedStatus = await invokeTool(tools, "get_status", {});
+    expect((updatedStatus.codebases as Array<{ name: string }>)[0]?.name).toBe("alpha-repo");
+    expect(
+      (updatedStatus.modules as { archive: { tagRules: Record<string, { project?: string }> } }).archive.tagRules[
+        "Project Alpha"
+      ]?.project,
+    ).toBe("ALPHA");
 
     // run_job normal scheduler path
     const jobRes = await invokeTool(tools, "run_job", { job_id: "archive-sync" });
@@ -680,6 +708,9 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
       }),
     );
     expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("仅开启收件箱和晚报");
+    expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("flagTrigger");
+    expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("includeShortcuts");
+    expect(String(sessionPrompt.mock.calls.at(-1)?.[0].text)).toContain("codebases");
 
     await commands.get("feishu-status")!.execute({
       sessionID: "ses_2",

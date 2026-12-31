@@ -147,10 +147,50 @@ describe("RuntimeCoordinator (cross-location singleton)", () => {
         // Re-enable botChat -> applyConfigChanges starts botRouter back up
         runtime.configStore.update((cfg) => {
           cfg.modules.botChat.enabled = true;
+          cfg.modules.inbox.flagTrigger = true;
+          cfg.modules.archive.tagRules = {
+            "Project Demo": { project: "DEMO", enabled: true, includeBots: false },
+          };
+          cfg.codebases = [{ name: "demo-repo", path: "/tmp/demo-repo", keywords: ["DEMO"], description: "" }];
         });
         await runtime.applyConfigChanges();
         expect(botStartSpy).toHaveBeenCalledTimes(2);
         expect(botActive).toBe(true);
+
+        // Verify Bot DM '状态' returns complete status summary (listeners, flagTrigger, archive rules, codebases, jobs)
+        vi.spyOn(runtime.lark, "getSelfIdentity").mockResolvedValue({
+          openId: "ou_owner",
+          userName: "Demo Owner",
+          botAvailable: true,
+          appId: "cli_demo",
+        });
+        const sendTextSpy = vi
+          .spyOn(runtime.lark, "sendTextAsBot")
+          .mockResolvedValue({ message_id: "om_status_reply" });
+        const statusReply = await runtime.botChat.handleOwnerMessage({
+          eventId: "evt_status_1",
+          messageId: "om_status_in",
+          chatId: "oc_bot_dm",
+          chatType: "p2p",
+          senderId: "ou_owner",
+          senderType: "user",
+          messageType: "text",
+          content: "状态",
+          replyTo: null,
+          rootId: null,
+          threadId: null,
+          createTime: "1735600000000",
+          raw: {},
+        });
+        expect(statusReply.ok).toBe(true);
+        expect(sendTextSpy).toHaveBeenCalledTimes(1);
+        expect(statusReply.replyText).toContain("【运行态】");
+        expect(statusReply.replyText).toContain("卡片 ✅");
+        expect(statusReply.replyText).toContain("小红旗 开");
+        expect(statusReply.replyText).toContain("映射 1");
+        expect(statusReply.replyText).toContain("1 个：demo-repo");
+        expect(statusReply.replyText).toContain("【定时任务】");
+        expect(statusReply.replyText).toContain("【数据统计】");
       } finally {
         release();
       }

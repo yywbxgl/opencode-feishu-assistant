@@ -50,6 +50,7 @@ npm test
 npm run build
 ```
 
+- **文档同步校验**：凡涉及功能增删、命令/交互流程变更、配置结构或默认值调整，必须在提交前同步审视并更新 `README.md` 与 `README.zh-CN.md`（保持中英文内容一致），防止代码演进后文档漂移。
 - **锁文件来源校验**：若涉及依赖或锁文件变更，须确保 `package-lock.json` 使用官方 npm registry（`https://registry.npmjs.org/`）。
 
 ---

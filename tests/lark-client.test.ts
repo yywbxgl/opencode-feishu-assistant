@@ -208,7 +208,7 @@ describe("LarkCliClient", () => {
     }
   });
 
-  it("formats numeric epoch strings in toLarkIso and forwards --profile on runJson", async () => {
+  it("formats numeric epoch strings in toLarkIso and invokes lark-cli with single-account default args", async () => {
     const { toLarkIso } = await import("../src/core/lark-client.js");
     expect(toLarkIso("1735200000000")).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
     expect(toLarkIso("1735200000")).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
@@ -218,12 +218,9 @@ describe("LarkCliClient", () => {
       observedArgs.push(args);
       return { code: 0, stdout: '{"ok":true,"data":{}}', stderr: "", timedOut: false };
     });
-    const client = new LarkCliClient(
-      { cliPath: "/bin/echo", defaultProfile: "corp" },
-      { runner },
-    );
+    const client = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
     await client.runJson(["auth", "status"]);
-    expect(observedArgs[0]?.slice(0, 2)).toEqual(["--profile", "corp"]);
+    expect(observedArgs[0]).toEqual(["auth", "status"]);
   });
 
   it("fails closed when an explicit cliPath does not exist instead of falling back to host PATH", async () => {

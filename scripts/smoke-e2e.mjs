@@ -30,7 +30,6 @@ Usage:
   npm run build && npm run smoke -- [options]
 
 Options:
-  --profile <name>           Optional lark-cli profile name
   --cli-path <path>          Optional explicit path to lark-cli binary
   --date <YYYY-MM-DD>        Target date for personal recap collection (default: today)
   --max-chats <n>            Max Feed-Tag groups to sync into temp SQLite (default: 2, 0 to skip)
@@ -48,7 +47,6 @@ Examples:
 
 function parseArgs(argv) {
   const opts = {
-    profile: "",
     cliPath: "",
     dateLabel: "",
     maxChats: 2,
@@ -62,8 +60,6 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "-h" || arg === "--help") {
       opts.help = true;
-    } else if (arg === "--profile" && argv[i + 1]) {
-      opts.profile = argv[++i];
     } else if (arg === "--cli-path" && argv[i + 1]) {
       opts.cliPath = argv[++i];
     } else if (arg === "--date" && argv[i + 1]) {
@@ -131,10 +127,7 @@ async function main() {
   }
   console.log("");
 
-  const lark = new LarkCliClient({
-    defaultProfile: opts.profile || "default",
-    ...(opts.cliPath ? { cliPath: opts.cliPath } : {}),
-  });
+  const lark = new LarkCliClient(opts.cliPath ? { cliPath: opts.cliPath } : undefined);
   const smoke = new SmokeTestService(lark);
 
   const report = await smoke.run({

@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
+import { LocalCodebaseSchema } from "../config/schema.js";
 import type { AssistantRuntime } from "../core/coordinator.js";
 import { resolveSessionDirectory } from "./launcher.js";
 import {
@@ -63,7 +64,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "get_context",
       description:
-        "Read personal Feishu style profile, knowledge sources (local codebases/wikis/hints), and structured living project briefs in one call.",
+        "Read personal Feishu style profile, configured local codebases, and structured living project briefs in one call.",
       input: z.object({
         includeBriefs: z
           .boolean()
@@ -95,7 +96,7 @@ export async function registerFeishuTools(
           styleMarkdownPath: runtime.configStore.paths.stylePath,
           dailyDir: runtime.configStore.paths.dailyDir,
           projectsDir: runtime.configStore.paths.projectsDir,
-          knowledgeSources: config.knowledgeSources,
+          codebases: config.codebases,
           projectBriefs: briefs,
           stats: runtime.storage.getSummaryStats(),
         });
@@ -547,7 +548,9 @@ export async function registerFeishuTools(
             archive: {
               enabled: config.modules.archive.enabled,
               includeShortcuts: config.modules.archive.includeShortcuts,
+              includeTags: config.modules.archive.includeTags,
               excludeTags: config.modules.archive.excludeTags,
+              tagRules: config.modules.archive.tagRules,
               excludeChatIds: config.modules.archive.excludeChatIds,
               retentionDays: config.modules.archive.retentionDays,
               maxDbSizeMb: config.modules.archive.maxDbSizeMb,
@@ -567,6 +570,7 @@ export async function registerFeishuTools(
               listener: runtime.botRouter.getStatus(),
             },
           },
+          codebases: config.codebases,
           timezone: config.timezone,
           runtime: {
             sessionDirectory: resolveSessionDirectory(config.runtime.sessionDirectory),
@@ -582,14 +586,9 @@ export async function registerFeishuTools(
     editor.add({
       name: "update_config",
       description:
-        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs / listeners (sensitive fields such as `lark.cliPath` must be edited manually in `config.json`; model and agent permissions are configured natively in OpenCode's `opencode.jsonc`).",
+        "Update `~/.config/opencode-feishu-assistant/config.json` and reload scheduled jobs / listeners (`lark.cliPath` must be edited manually in `config.json`; model and agent permissions are configured natively in OpenCode's `opencode.jsonc`).",
       input: z.object({
         timezone: z.string().min(1).optional(),
-        lark: z
-          .object({
-            defaultProfile: z.string().min(1).optional(),
-          })
-          .optional(),
         modules: z
           .object({
             inbox: z.record(z.string(), z.unknown()).optional(),
@@ -599,7 +598,10 @@ export async function registerFeishuTools(
             botChat: z.record(z.string(), z.unknown()).optional(),
           })
           .optional(),
-        knowledgeSources: z.record(z.string(), z.unknown()).optional(),
+        codebases: z
+          .array(LocalCodebaseSchema)
+          .optional()
+          .describe("Local codebases for L1 routing & L2 research (`name`, `path`, optional `keywords`, `description`). Replaces the full `codebases` array when provided."),
         runtime: z.record(z.string(), z.unknown()).optional(),
       }),
       options: { namespace: "feishu", codemode: true },
@@ -626,20 +628,31 @@ export async function registerFeishuTools(
         const saved = runtime.configStore.update((cfg) => {
           const mutable = cfg as unknown as Record<string, unknown>;
           if (input.timezone) cfg.timezone = input.timezone;
-          if (input.lark?.defaultProfile) {
-            cfg.lark.defaultProfile = input.lark.defaultProfile;
-          }
           if (input.modules) deepMerge(mutable.modules as Record<string, unknown>, input.modules);
-          if (input.knowledgeSources) {
-            deepMerge(mutable.knowledgeSources as Record<string, unknown>, input.knowledgeSources);
-          }
+          if (input.codebases !== undefined) cfg.codebases = input.codebases;
           if (input.runtime) deepMerge(mutable.runtime as Record<string, unknown>, input.runtime);
         });
+
+        let styleBootstrapped = false;
+        try {
+          let ownerName = "";
+          try {
+            const identity = await runtime.lark.getSelfIdentity();
+            ownerName = identity.userName && identity.userName !== "Me" ? identity.userName : "";
+          } catch {
+            // Non-fatal if lark-cli is offline during config update
+          }
+          styleBootstrapped = runtime.memoryFiles.bootstrapStyleIfMissing(ownerName);
+        } catch {
+          // Non-fatal if home directory is read-only
+        }
 
         await runtime.applyConfigChanges();
         return jsonContent({
           ok: true,
           configPath: runtime.configStore.paths.configPath,
+          styleBootstrapped,
+          codebasesCount: saved.codebases.length,
           modules: {
             inbox: saved.modules.inbox.enabled,
             archive: saved.modules.archive.enabled,

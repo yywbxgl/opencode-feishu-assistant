@@ -1116,7 +1116,7 @@ export class InboxService {
               glossary: style.glossary,
               contactPreferences: style.contactPreferences,
             })}`,
-            `已知本地代码库：${JSON.stringify(config.knowledgeSources.localCodebases.map((c) => ({ name: c.name, keywords: c.keywords })))}`,
+            `已知本地代码库：${JSON.stringify(config.codebases.map((c) => ({ name: c.name, keywords: c.keywords })))}`,
             `已沉淀项目活文档：${JSON.stringify(projectBriefSummaries)}`,
             "",
             wrapUntrustedData(

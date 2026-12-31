@@ -181,13 +181,60 @@ class AssistantRuntimeImpl implements AssistantRuntime {
           const cfg = this.getConfig();
           const stats = this.storage.getSummaryStats();
           const botStatus = this.botRouter.getStatus();
-          return [
-            `【飞书助理状态】`,
-            `- 角色：${this.leader ? "Leader（后台运行中）" : "Follower"}`,
-            `- 无状态 L1 引擎：${this.cognitiveRuntime?.hasStatelessGeneration() ? "就绪" : "未就绪"}`,
-            `- 模块开关：收件箱=${cfg.modules.inbox.enabled ? "开" : "关"} / 归档=${cfg.modules.archive.enabled ? "开" : "关"} / 晚报=${cfg.modules.dailyDigest.enabled ? "开" : "关"} / 风格=${cfg.modules.styleReview.enabled ? "开" : "关"} / 机器人私聊=${botStatus.running ? "在线" : botStatus.unavailableReason ?? "关闭"}`,
-            `- 数据统计：待审草稿 ${stats.pendingDrafts} 条 / 归档消息 ${stats.archivedMessages} 条 / 项目活文档 ${stats.projectBriefs} 份`,
-          ].join("\n");
+          const cardOnline = this.cardRouter.isRunning();
+          const l1Ready = Boolean(this.cognitiveRuntime?.hasStatelessGeneration());
+          const tagRuleCount = Object.keys(cfg.modules.archive.tagRules).length;
+          const codebaseNames = cfg.codebases.map((c) => c.name);
+
+          const snapshotById = new Map(this.scheduler.getSnapshots().map((j) => [j.id, j]));
+          const formatJob = (jobId: string, label: string): string => {
+            const j = snapshotById.get(jobId);
+            if (!j) return `${label} ⚪`;
+            if (!j.enabled) return `${label} ⚪关`;
+            if (j.running) return `${label} 🔄`;
+            if (!j.lastRun) return `${label} ⏳`;
+            if (j.lastRun.status === "error") return `${label} ❌(${j.lastRun.consecutiveErrors})`;
+            if (j.lastRun.status === "skipped") return `${label} ⏭️`;
+            return `${label} ✅`;
+          };
+
+          const lines: string[] = [
+            "📊 飞书助理状态",
+            "",
+            "【运行态】",
+            `• 角色：${this.leader ? "Leader（运行中）" : "Follower（待机）"}`,
+            `• 状态：L1 ${l1Ready ? "✅" : "⚠️"} | 卡片 ${cardOnline ? "✅" : "⚠️"} | 私聊 ${botStatus.running ? "✅" : "⚪"}`,
+          ];
+          if (!botStatus.running && botStatus.unavailableReason) {
+            lines.push(`• 私聊说明：${botStatus.unavailableReason}`);
+          }
+
+          lines.push(
+            "",
+            "【模块开关】",
+            cfg.modules.inbox.enabled
+              ? `• 收件箱：✅（小红旗 ${cfg.modules.inbox.flagTrigger ? "开" : "关"}）`
+              : "• 收件箱：⚪ 关",
+            cfg.modules.archive.enabled
+              ? `• 归档：✅（映射 ${tagRuleCount} / 置顶 ${cfg.modules.archive.includeShortcuts ? "开" : "关"}）`
+              : "• 归档：⚪ 关",
+            `• 晚报：${cfg.modules.dailyDigest.enabled ? "✅" : "⚪关"}  |  风格：${cfg.modules.styleReview.enabled ? "✅" : "⚪关"}`,
+            "",
+            "【本地代码库】",
+            codebaseNames.length > 0
+              ? `• ${codebaseNames.length} 个：${codebaseNames.join(", ")}`
+              : "• 未配置",
+            "",
+            "【定时任务】",
+            `• ${formatJob("inbox-poll", "收件箱")}  |  ${formatJob("archive-sync", "归档")}`,
+            `• ${formatJob("daily-digest", "晚报")}    |  ${formatJob("style-review", "风格")}`,
+            "",
+            "【数据统计】",
+            `• 待审：草稿 ${stats.pendingDrafts} 条 / 风格 ${stats.pendingProposals} 份`,
+            `• 沉淀：消息 ${stats.archivedMessages} 条 / 文档 ${stats.projectBriefs} 份`,
+          );
+
+          return lines.join("\n");
         },
       },
     });
