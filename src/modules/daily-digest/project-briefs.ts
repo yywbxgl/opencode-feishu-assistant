@@ -7,13 +7,6 @@ export const NamedLinkSchema = z.object({
   note: z.string().default(""),
 });
 
-export const WorkstreamSchema = z.object({
-  name: z.string().min(1),
-  status: z.string().default("进行中"),
-  owner: z.string().default(""),
-  detail: z.string().default(""),
-});
-
 export const RiskSchema = z.object({
   title: z.string().min(1),
   severity: z.string().default("中"),
@@ -45,12 +38,11 @@ export const TimelineEntrySchema = z.object({
   summary: z.string().min(1),
 });
 
+export const MAX_RECENT_UPDATES = 7;
+
 export const ProjectBriefPayloadSchema = z.object({
   summary: z.string().default(""),
-  backgroundDocs: z.array(NamedLinkSchema).default([]),
   currentBaseline: z.string().default(""),
-  myFollowups: z.array(z.string()).default([]),
-  activeWorkstreams: z.array(WorkstreamSchema).default([]),
   openRisksBlockers: z.array(RiskSchema).default([]),
   recentUpdates: z.array(TimelineEntrySchema).default([]),
   decisions: z.array(DecisionSchema).default([]),
@@ -63,10 +55,7 @@ export type ProjectBriefPayload = z.infer<typeof ProjectBriefPayloadSchema>;
 
 export const ProjectBriefPatchSchema = z.object({
   summary: z.string().optional(),
-  upsertBackgroundDocs: z.array(NamedLinkSchema).optional(),
   currentBaseline: z.string().optional(),
-  myFollowups: z.array(z.string()).optional(),
-  activeWorkstreams: z.array(WorkstreamSchema).optional(),
   openRisksBlockers: z.array(RiskSchema).optional(),
   addRecentUpdates: z.array(TimelineEntrySchema).optional(),
   upsertDecisions: z.array(DecisionSchema).optional(),
@@ -88,20 +77,6 @@ function upsertByKey<T>(existing: T[], incoming: T[], keyFn: (item: T) => string
     if (k) map.set(k, item);
   }
   return Array.from(map.values());
-}
-
-function cleanStringList(items: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of items) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(trimmed);
-  }
-  return out;
 }
 
 function mergeRecentUpdatesByDate(
@@ -139,7 +114,7 @@ function mergeRecentUpdatesByDate(
 
   return Array.from(byDate.entries())
     .sort(([a], [b]) => b.localeCompare(a))
-    .slice(0, 15)
+    .slice(0, MAX_RECENT_UPDATES)
     .map(([date, summary]) => ({ date, summary }));
 }
 
@@ -151,7 +126,7 @@ export function parseProjectBriefPayload(rawJson?: string | null): ProjectBriefP
       ...parsed,
       summary: parsed.summary.trim(),
       currentBaseline: parsed.currentBaseline.trim(),
-      myFollowups: cleanStringList(parsed.myFollowups),
+      recentUpdates: mergeRecentUpdatesByDate(parsed.recentUpdates),
     };
   } catch {
     return ProjectBriefPayloadSchema.parse({});
@@ -166,17 +141,9 @@ export function mergeProjectBrief(
 
   return ProjectBriefPayloadSchema.parse({
     summary: (patch.summary !== undefined ? patch.summary : current.summary).trim(),
-    backgroundDocs: patch.upsertBackgroundDocs?.length
-      ? upsertByKey(current.backgroundDocs, patch.upsertBackgroundDocs, (x) => x.title)
-      : current.backgroundDocs,
     currentBaseline: (
       patch.currentBaseline !== undefined ? patch.currentBaseline : current.currentBaseline
     ).trim(),
-    myFollowups: cleanStringList(
-      patch.myFollowups !== undefined ? patch.myFollowups : current.myFollowups,
-    ),
-    activeWorkstreams:
-      patch.activeWorkstreams !== undefined ? patch.activeWorkstreams : current.activeWorkstreams,
     openRisksBlockers:
       patch.openRisksBlockers !== undefined ? patch.openRisksBlockers : current.openRisksBlockers,
     recentUpdates: recentMerged,
@@ -207,37 +174,16 @@ export function renderProjectBriefMarkdown(
     `> 项目代号：\`${project}\` | 最近刷新：${updatedAt}`,
     "> 说明：本文件由每日晚报基于 SQLite 自动渲染生成，手改会在下次更新时覆盖；如需纠偏请直接让助手调用 `feishu.save_project_brief`。",
     "",
-    "## 一、项目画像与架构资料",
+    "## 一、项目画像",
     "",
     payload.summary || "（暂无项目简介）",
     "",
+    "## 二、当前动态态势",
+    "",
   ];
 
-  if (payload.backgroundDocs.length > 0) {
-    lines.push("**核心架构与规范文档**", "");
-    for (const d of payload.backgroundDocs) {
-      const link = d.url ? `[${d.title}](${d.url})` : d.title;
-      lines.push(`- ${link}${d.note ? `：${d.note}` : ""}`);
-    }
-    lines.push("");
-  }
-
-  lines.push("## 二、当前动态态势", "");
   if (payload.currentBaseline) {
     lines.push(`- **当前基线**：${payload.currentBaseline}`);
-  }
-  const cleanFollowups = cleanStringList(payload.myFollowups);
-  if (cleanFollowups.length > 0) {
-    lines.push("", "**重点关注事项**", "");
-    for (const f of cleanFollowups) lines.push(`- ${f}`);
-  }
-  if (payload.activeWorkstreams.length > 0) {
-    lines.push("", "**进行中工作流**", "");
-    for (const w of payload.activeWorkstreams) {
-      lines.push(
-        `- **${w.name}**（${w.status}${w.owner ? ` / ${w.owner}` : ""}）${w.detail ? `：${w.detail}` : ""}`,
-      );
-    }
   }
   if (payload.openRisksBlockers.length > 0) {
     lines.push("", "**风险与阻塞**", "");
@@ -272,7 +218,7 @@ export function renderProjectBriefMarkdown(
     lines.push("");
   }
   if (payload.links.length > 0) {
-    lines.push("**常用入口与看板链接**", "");
+    lines.push("**核心文档与常用入口**", "");
     for (const l of payload.links) {
       const link = l.url ? `[${l.title}](${l.url})` : l.title;
       lines.push(`- ${link}${l.note ? `：${l.note}` : ""}`);

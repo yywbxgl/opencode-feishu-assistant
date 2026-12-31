@@ -162,11 +162,14 @@ function collectAssistantDbStats(dbPath, opts) {
           openRisksCount: Array.isArray(payload?.openRisksBlockers)
             ? payload.openRisksBlockers.length
             : 0,
-          activeWorkstreamsCount: Array.isArray(payload?.activeWorkstreams)
-            ? payload.activeWorkstreams.length
+          recentUpdatesCount: Array.isArray(payload?.recentUpdates)
+            ? payload.recentUpdates.length
             : 0,
-          myFollowupsCount: Array.isArray(payload?.myFollowups)
-            ? payload.myFollowups.length
+          decisionsCount: Array.isArray(payload?.decisions)
+            ? payload.decisions.length
+            : 0,
+          linksCount: Array.isArray(payload?.links)
+            ? payload.links.length
             : 0,
           lastDigestMessageTime: row.last_digest_message_time,
           updatedAt: row.updated_at,

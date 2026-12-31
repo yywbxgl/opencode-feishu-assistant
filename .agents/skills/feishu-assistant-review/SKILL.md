@@ -53,7 +53,7 @@ If `opencode.db` is missing or uses a different schema, the script degrades grac
 
 4. **Memory Bloat & Staleness Check** (`markdownFiles`, `projectBriefs`, `archive`)
    - `STYLE.md`: flag if `replyRules` exceeds ~12–15 items or contains overlapping/outdated rules (top-layer injected context must stay lean; suggest pruning via weekly `style-review`).
-   - `projects/*.md`: inspect per-project size, `openRisksCount`, and `activeWorkstreamsCount` for stale items; only consider lazy-loading `get_context` briefs if total payload grows large across many projects.
+   - `projects/*.md`: inspect per-project size, `openRisksCount`, `linksCount`, and `recentUpdatesCount` for stale or bloated items; only consider lazy-loading `get_context` briefs if total payload grows large across many projects.
    - `chat_archive_messages`: check per-project volume and noise ratio (`noise / total`) to spot noisy groups that should be excluded.
 
 ### Step 3: Present a Compact, Actionable Report

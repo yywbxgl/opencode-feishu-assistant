@@ -51,9 +51,10 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
 
     const md = renderProjectBriefMarkdown("ALPHA", "Alpha 活文档", updated, "2026-12-26T14:00:00Z");
     expect(md).toContain("feishu.save_project_brief");
-    expect(md).toContain("## 一、项目画像与架构资料");
+    expect(md).toContain("## 一、项目画像");
     expect(md).toContain("## 二、当前动态态势");
     expect(md).toContain("## 三、持久知识沉淀");
+    expect(md).toContain("**核心文档与常用入口**");
     expect(md).toContain("v1.1");
   });
 
@@ -375,32 +376,39 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(keyDay25Updated).not.toBe(keyDay25First);
   });
 
-  it("cleans blank myFollowups and deduplicates same-date recentUpdates when merging project briefs", () => {
-    const dirty = parseProjectBriefPayload(
+  it("deduplicates same-date recentUpdates and caps history to 7 newest days when merging project briefs", () => {
+    const seeded = parseProjectBriefPayload(
       JSON.stringify({
         summary: "  Core Platform  ",
         currentBaseline: "  v1.0  ",
-        myFollowups: ["", "   ", "跟进压测", "跟进压测"],
         recentUpdates: [
           { date: "2026-12-25", summary: "上午完成初版构建" },
           { date: "2026-12-24", summary: "完成需求冻结" },
+          { date: "2026-12-23", summary: "D3" },
+          { date: "2026-12-22", summary: "D4" },
+          { date: "2026-12-21", summary: "D5" },
+          { date: "2026-12-20", summary: "D6" },
+          { date: "2026-12-19", summary: "D7" },
+          { date: "2026-12-18", summary: "D8 should be trimmed" },
         ],
       }),
     );
-    expect(dirty.myFollowups).toEqual(["跟进压测"]);
+    expect(seeded.recentUpdates).toHaveLength(7);
+    expect(seeded.recentUpdates.at(-1)?.date).toBe("2026-12-19");
 
-    const merged = mergeProjectBrief(dirty, {
-      myFollowups: ["", "  "],
-      addRecentUpdates: [{ date: "2026-12-25", summary: "完成初版构建并交付测试" }],
+    const merged = mergeProjectBrief(seeded, {
+      addRecentUpdates: [
+        { date: "2026-12-25", summary: "完成初版构建并交付测试" },
+        { date: "2026-12-26", summary: "完成回归验证" },
+      ],
     });
-    expect(merged.myFollowups).toEqual([]);
-    expect(merged.recentUpdates).toEqual([
-      { date: "2026-12-25", summary: "完成初版构建并交付测试" },
-      { date: "2026-12-24", summary: "完成需求冻结" },
-    ]);
+    expect(merged.recentUpdates).toHaveLength(7);
+    expect(merged.recentUpdates[0]).toEqual({ date: "2026-12-26", summary: "完成回归验证" });
+    expect(merged.recentUpdates[1]).toEqual({ date: "2026-12-25", summary: "完成初版构建并交付测试" });
+    expect(merged.recentUpdates.at(-1)?.date).toBe("2026-12-20");
 
-    const md = renderProjectBriefMarkdown("ALPHA", "Alpha 活文档", merged, "2026-12-25T10:00:00Z");
-    expect(md).not.toContain("**重点关注事项**");
+    const md = renderProjectBriefMarkdown("ALPHA", "Alpha 活文档", merged, "2026-12-26T10:00:00Z");
+    expect(md).not.toContain("2026-12-19");
     expect(md).not.toMatch(/^- $/m);
   });
 

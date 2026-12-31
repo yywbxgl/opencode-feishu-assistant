@@ -10,7 +10,6 @@ import {
   NamedLinkSchema,
   RiskSchema,
   TimelineEntrySchema,
-  WorkstreamSchema,
 } from "../modules/daily-digest/project-briefs.js";
 import { StyleChangeSchema } from "../modules/style-review/service.js";
 
@@ -415,10 +414,7 @@ export async function registerFeishuTools(
         project: z.string().min(1),
         title: z.string().optional(),
         summary: z.string().optional(),
-        upsert_background_docs: z.array(NamedLinkSchema).optional(),
         current_baseline: z.string().optional(),
-        my_followups: z.array(z.string()).optional(),
-        active_workstreams: z.array(WorkstreamSchema).optional(),
         open_risks_blockers: z.array(RiskSchema).optional(),
         add_recent_updates: z.array(TimelineEntrySchema).optional(),
         upsert_decisions: z.array(DecisionSchema).optional(),
@@ -434,10 +430,7 @@ export async function registerFeishuTools(
           title: input.title,
           patch: {
             summary: input.summary,
-            upsertBackgroundDocs: input.upsert_background_docs,
             currentBaseline: input.current_baseline,
-            myFollowups: input.my_followups,
-            activeWorkstreams: input.active_workstreams,
             openRisksBlockers: input.open_risks_blockers,
             addRecentUpdates: input.add_recent_updates,
             upsertDecisions: input.upsert_decisions,

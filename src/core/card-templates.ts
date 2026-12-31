@@ -660,18 +660,15 @@ const STYLE_TYPE_LABELS: Record<string, string> = {
   tone_update: "整体语气",
   max_reply_sentences_update: "最大句数",
   project_brief_prune_risk: "项目活文档清理",
-  project_brief_prune_workstream: "清理项目工作流",
 };
 
 const PRUNE_STYLE_TYPES = new Set([
   "reply_rule_remove",
   "project_brief_prune_risk",
-  "project_brief_prune_workstream",
 ]);
 
 const BRIEF_CLEANUP_TYPES = new Set([
   "project_brief_prune_risk",
-  "project_brief_prune_workstream",
 ]);
 
 function formatStyleChangeTitlePlain(c: StyleProposalCardChange): string {

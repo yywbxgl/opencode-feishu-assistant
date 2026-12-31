@@ -253,13 +253,6 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
             value: "过时的旧回复规则",
             description: "清理冗余规则",
           },
-          {
-            id: "chg_4",
-            type: "project_brief_prune_workstream",
-            key: "ALPHA",
-            value: "旧版协议兼容迁移",
-            description: "清理已完成的旧工作流",
-          },
         ]),
       ],
       [
@@ -396,35 +389,35 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
         description: "移除过时规则",
       },
       {
-        id: "chg_ws_1",
-        type: "project_brief_prune_workstream",
+        id: "chg_rk_1",
+        type: "project_brief_prune_risk",
         key: "ALPHA",
-        value: "旧版迁移",
-        description: "清理已结项工作流",
+        value: "网关缓冲泄漏",
+        description: "清理已修复风险",
       },
     ]);
     expect(validateFeishuCard20(prunePending)).toEqual([]);
     const prunePendingJson = JSON.stringify(prunePending);
     expect(prunePendingJson).toContain("个人回复风格与活文档整理提案");
     expect(prunePendingJson).toContain("拟清理：旧回复规则");
-    expect(prunePendingJson).toContain("拟清理：`ALPHA` → 旧版迁移");
+    expect(prunePendingJson).toContain("拟清理：`ALPHA` → 网关缓冲泄漏");
 
     const pruneResolved = buildResolvedStyleProposalCard({
       ...SAMPLE_PROPOSAL,
       status: "applied",
       changesJson: JSON.stringify([
         {
-          id: "chg_ws_1",
-          type: "project_brief_prune_workstream",
+          id: "chg_rk_1",
+          type: "project_brief_prune_risk",
           key: "ALPHA",
-          value: "旧版迁移",
-          description: "清理已结项工作流",
+          value: "网关缓冲泄漏",
+          description: "清理已修复风险",
         },
       ]),
-      statsJson: JSON.stringify({ appliedChangeIds: ["chg_ws_1"] }),
+      statsJson: JSON.stringify({ appliedChangeIds: ["chg_rk_1"] }),
     });
     expect(validateFeishuCard20(pruneResolved)).toEqual([]);
-    expect(JSON.stringify(pruneResolved)).toContain("已清理：`ALPHA` → 旧版迁移");
+    expect(JSON.stringify(pruneResolved)).toContain("已清理：`ALPHA` → 网关缓冲泄漏");
   });
 
   it("truncates oversized analysis and style evidence so Card 2.0 payloads stay well under Feishu 30KB limit", () => {
