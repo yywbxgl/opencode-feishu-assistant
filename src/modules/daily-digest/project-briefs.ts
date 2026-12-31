@@ -79,15 +79,80 @@ export type ProjectBriefPatch = z.infer<typeof ProjectBriefPatchSchema>;
 
 function upsertByKey<T>(existing: T[], incoming: T[], keyFn: (item: T) => string): T[] {
   const map = new Map<string, T>();
-  for (const item of existing) map.set(keyFn(item).toLowerCase(), item);
-  for (const item of incoming) map.set(keyFn(item).toLowerCase(), item);
+  for (const item of existing) {
+    const k = keyFn(item).trim().toLowerCase();
+    if (k) map.set(k, item);
+  }
+  for (const item of incoming) {
+    const k = keyFn(item).trim().toLowerCase();
+    if (k) map.set(k, item);
+  }
   return Array.from(map.values());
+}
+
+function cleanStringList(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function mergeRecentUpdatesByDate(
+  existing: Array<{ date: string; summary: string }>,
+  incoming?: Array<{ date: string; summary: string }>,
+): Array<{ date: string; summary: string }> {
+  const byDate = new Map<string, string>();
+
+  for (const item of existing) {
+    const date = item.date.trim();
+    const summary = item.summary.trim();
+    if (!date || !summary) continue;
+    if (!byDate.has(date)) {
+      byDate.set(date, summary);
+    }
+  }
+
+  if (incoming?.length) {
+    const incomingByDate = new Map<string, string>();
+    for (const item of incoming) {
+      const date = item.date.trim();
+      const summary = item.summary.trim();
+      if (!date || !summary) continue;
+      const prev = incomingByDate.get(date);
+      if (!prev) {
+        incomingByDate.set(date, summary);
+      } else if (!prev.includes(summary)) {
+        incomingByDate.set(date, summary.includes(prev) ? summary : `${prev}；${summary}`);
+      }
+    }
+    for (const [date, summary] of incomingByDate.entries()) {
+      byDate.set(date, summary);
+    }
+  }
+
+  return Array.from(byDate.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, 15)
+    .map(([date, summary]) => ({ date, summary }));
 }
 
 export function parseProjectBriefPayload(rawJson?: string | null): ProjectBriefPayload {
   if (!rawJson) return ProjectBriefPayloadSchema.parse({});
   try {
-    return ProjectBriefPayloadSchema.parse(JSON.parse(rawJson));
+    const parsed = ProjectBriefPayloadSchema.parse(JSON.parse(rawJson));
+    return {
+      ...parsed,
+      summary: parsed.summary.trim(),
+      currentBaseline: parsed.currentBaseline.trim(),
+      myFollowups: cleanStringList(parsed.myFollowups),
+    };
   } catch {
     return ProjectBriefPayloadSchema.parse({});
   }
@@ -97,26 +162,19 @@ export function mergeProjectBrief(
   current: ProjectBriefPayload,
   patch: ProjectBriefPatch,
 ): ProjectBriefPayload {
-  const recentMerged = patch.addRecentUpdates?.length
-    ? [
-        ...patch.addRecentUpdates,
-        ...current.recentUpdates.filter(
-          (old) =>
-            !patch.addRecentUpdates!.some(
-              (n) => n.date === old.date && n.summary === old.summary,
-            ),
-        ),
-      ].slice(0, 15)
-    : current.recentUpdates;
+  const recentMerged = mergeRecentUpdatesByDate(current.recentUpdates, patch.addRecentUpdates);
 
   return ProjectBriefPayloadSchema.parse({
-    summary: patch.summary !== undefined ? patch.summary : current.summary,
+    summary: (patch.summary !== undefined ? patch.summary : current.summary).trim(),
     backgroundDocs: patch.upsertBackgroundDocs?.length
       ? upsertByKey(current.backgroundDocs, patch.upsertBackgroundDocs, (x) => x.title)
       : current.backgroundDocs,
-    currentBaseline:
-      patch.currentBaseline !== undefined ? patch.currentBaseline : current.currentBaseline,
-    myFollowups: patch.myFollowups !== undefined ? patch.myFollowups : current.myFollowups,
+    currentBaseline: (
+      patch.currentBaseline !== undefined ? patch.currentBaseline : current.currentBaseline
+    ).trim(),
+    myFollowups: cleanStringList(
+      patch.myFollowups !== undefined ? patch.myFollowups : current.myFollowups,
+    ),
     activeWorkstreams:
       patch.activeWorkstreams !== undefined ? patch.activeWorkstreams : current.activeWorkstreams,
     openRisksBlockers:
@@ -168,9 +226,10 @@ export function renderProjectBriefMarkdown(
   if (payload.currentBaseline) {
     lines.push(`- **当前基线**：${payload.currentBaseline}`);
   }
-  if (payload.myFollowups.length > 0) {
+  const cleanFollowups = cleanStringList(payload.myFollowups);
+  if (cleanFollowups.length > 0) {
     lines.push("", "**重点关注事项**", "");
-    for (const f of payload.myFollowups) lines.push(`- ${f}`);
+    for (const f of cleanFollowups) lines.push(`- ${f}`);
   }
   if (payload.activeWorkstreams.length > 0) {
     lines.push("", "**进行中工作流**", "");

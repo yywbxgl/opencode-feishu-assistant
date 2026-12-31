@@ -374,4 +374,149 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(keyDay25First).not.toBe("");
     expect(keyDay25Updated).not.toBe(keyDay25First);
   });
+
+  it("cleans blank myFollowups and deduplicates same-date recentUpdates when merging project briefs", () => {
+    const dirty = parseProjectBriefPayload(
+      JSON.stringify({
+        summary: "  Core Platform  ",
+        currentBaseline: "  v1.0  ",
+        myFollowups: ["", "   ", "跟进压测", "跟进压测"],
+        recentUpdates: [
+          { date: "2026-12-25", summary: "上午完成初版构建" },
+          { date: "2026-12-24", summary: "完成需求冻结" },
+        ],
+      }),
+    );
+    expect(dirty.myFollowups).toEqual(["跟进压测"]);
+
+    const merged = mergeProjectBrief(dirty, {
+      myFollowups: ["", "  "],
+      addRecentUpdates: [{ date: "2026-12-25", summary: "完成初版构建并交付测试" }],
+    });
+    expect(merged.myFollowups).toEqual([]);
+    expect(merged.recentUpdates).toEqual([
+      { date: "2026-12-25", summary: "完成初版构建并交付测试" },
+      { date: "2026-12-24", summary: "完成需求冻结" },
+    ]);
+
+    const md = renderProjectBriefMarkdown("ALPHA", "Alpha 活文档", merged, "2026-12-25T10:00:00Z");
+    expect(md).not.toContain("**重点关注事项**");
+    expect(md).not.toMatch(/^- $/m);
+  });
+
+  it("excludes bot P2P DMs (both via chat_partner metadata and via bot reply in same-day context) from personal recap", async () => {
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_my_bot",
+            identities: { user: { available: true, openId: "ou_me", userName: "Me" }, bot: { available: true } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_bot_meta",
+                  chat_id: "oc_bot_1",
+                  chat_type: "p2p",
+                  chat_partner: { id: "cli_my_bot", name: "My Assistant Bot" },
+                  msg_type: "text",
+                  create_time: "2026-12-31T09:00:00+08:00",
+                  content: "状态",
+                },
+                {
+                  message_id: "om_bot_ctx",
+                  chat_id: "oc_bot_2",
+                  chat_type: "p2p",
+                  chat_partner: { name: "Assistant CLI" },
+                  msg_type: "text",
+                  create_time: "2026-12-31T10:00:00+08:00",
+                  content: "冒烟",
+                },
+                {
+                  message_id: "om_human",
+                  chat_id: "oc_human_1",
+                  chat_type: "p2p",
+                  chat_partner: { open_id: "ou_colleague", name: "Alice" },
+                  msg_type: "text",
+                  create_time: "2026-12-31T11:00:00+08:00",
+                  content: "已确认接口字段定义并提交代码",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+chat-messages-list")) {
+        const chatIdx = args.indexOf("--chat-id");
+        const chatId = chatIdx >= 0 ? args[chatIdx + 1] : "";
+        if (chatId === "oc_bot_2") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              data: {
+                messages: [
+                  {
+                    message_id: "om_bot_ctx",
+                    sender: { id: "ou_me", name: "Me", sender_type: "user" },
+                    create_time: "2026-12-31T10:00:00+08:00",
+                    content: "冒烟",
+                  },
+                  {
+                    message_id: "om_bot_reply",
+                    sender: { id: "cli_my_bot", name: "Assistant CLI", sender_type: "app" },
+                    create_time: "2026-12-31T10:00:05+08:00",
+                    content: "端到端冒烟测试 9/9 通过",
+                  },
+                ],
+              },
+            }),
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_human",
+                  sender: { id: "ou_me", name: "Me", sender_type: "user" },
+                  create_time: "2026-12-31T11:00:00+08:00",
+                  content: "已确认接口字段定义并提交代码",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return { code: 0, stdout: '{"ok":true,"data":{"meetings":[]}}', stderr: "", timedOut: false };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const evidence = await collectPersonalDayEvidence(lark, {
+      dateLabel: "2026-12-31",
+      includeMeetings: false,
+    });
+
+    expect(evidence.sentMessages.map((m) => m.messageId)).toEqual(["om_human"]);
+    expect(evidence.conversationContexts.map((c) => c.chatId)).toEqual(["oc_human_1"]);
+  });
 });

@@ -2,7 +2,18 @@ import crypto from "node:crypto";
 import { buildPersonalRecapCard } from "../../core/card-templates.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import type { PersonalRecapItem } from "../../core/memory-files.js";
-import { isNoiseMessage } from "../archive/filters.js";
+import { isBotSender, isNoiseMessage } from "../archive/filters.js";
+
+function isBotChatPartner(chatPartner: Record<string, unknown>, selfAppId = ""): boolean {
+  if (isBotSender(chatPartner)) return true;
+  const partnerType = String(chatPartner.type ?? chatPartner.user_type ?? "").toLowerCase();
+  if (partnerType === "bot" || partnerType === "app") return true;
+  if (Boolean(chatPartner.is_bot)) return true;
+  const partnerId = String(chatPartner.open_id ?? chatPartner.id ?? chatPartner.app_id ?? "");
+  if (partnerId.startsWith("cli_")) return true;
+  if (selfAppId && partnerId === selfAppId) return true;
+  return false;
+}
 
 export interface TargetDateWindow {
   dateLabel: string;
@@ -87,6 +98,7 @@ export async function collectPersonalDayEvidence(
     timezone?: string;
     includeMeetings?: boolean;
     excludeSelfChat?: boolean;
+    excludeBotChats?: boolean;
     includeConversationContext?: boolean;
   },
 ): Promise<PersonalDayEvidence> {
@@ -94,6 +106,7 @@ export async function collectPersonalDayEvidence(
   const window = getTargetDateWindow(opts?.dateLabel, timezone);
   const identity = await lark.getSelfIdentity();
   const warnings: string[] = [];
+  const excludeBotChats = opts?.excludeBotChats ?? true;
 
   // 1. Collect messages sent by the authorized user on target date
   const rawSent = await lark.searchMessages({
@@ -106,7 +119,7 @@ export async function collectPersonalDayEvidence(
     pageLimit: 6,
   });
 
-  const filtered: PersonalSentMessageEvidence[] = [];
+  let filtered: PersonalSentMessageEvidence[] = [];
   const replyToIds = new Set<string>();
   const activeChats = new Map<string, { chatType: string; chatName: string }>();
 
@@ -120,6 +133,9 @@ export async function collectPersonalDayEvidence(
       chatType === "p2p" &&
       String(chatPartner.open_id ?? chatPartner.id ?? "") === identity.openId
     ) {
+      continue;
+    }
+    if (excludeBotChats && chatType === "p2p" && isBotChatPartner(chatPartner, identity.appId)) {
       continue;
     }
 
@@ -177,6 +193,7 @@ export async function collectPersonalDayEvidence(
   // 1b. Fetch same-day conversation context per active chat so short replies ("是的", "这个工作蛮有意义的")
   // retain their full surrounding work context (peer names, ticket IDs, error logs, Gerrit links).
   const conversationContexts: ConversationContextSegment[] = [];
+  const botP2pChatIds = new Set<string>();
   if (opts?.includeConversationContext ?? true) {
     const chatEntries = Array.from(activeChats.entries()).slice(0, 20);
     for (const [chatId, meta] of chatEntries) {
@@ -188,6 +205,23 @@ export async function collectPersonalDayEvidence(
           order: "asc",
           pageSize: 30,
         });
+
+        // Layer-2 bot DM detection: if a P2P chat contains any reply from a bot sender,
+        // exclude the entire bot DM (e.g. assistant quick commands like "冒烟"/"状态") from personal work recap.
+        if (
+          excludeBotChats &&
+          meta.chatType === "p2p" &&
+          sameDayMsgs.some((raw) => {
+            const sender = (raw.sender && typeof raw.sender === "object"
+              ? raw.sender
+              : {}) as Record<string, unknown>;
+            return String(sender.id ?? "") !== identity.openId && isBotSender(sender);
+          })
+        ) {
+          botP2pChatIds.add(chatId);
+          continue;
+        }
+
         const projected = sameDayMsgs
           .map((raw) => {
             const sender = (raw.sender && typeof raw.sender === "object"
@@ -226,6 +260,10 @@ export async function collectPersonalDayEvidence(
         );
       }
     }
+  }
+
+  if (botP2pChatIds.size > 0) {
+    filtered = filtered.filter((item) => !botP2pChatIds.has(item.chatId));
   }
 
   // 2. Collect completed meetings actually attended by the user + Note/Minutes summary
