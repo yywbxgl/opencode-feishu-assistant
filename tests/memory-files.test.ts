@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { StyleProfileSchema } from "../src/config/schema.js";
 import { resolveAssistantPaths } from "../src/config/store.js";
 import {
+  extractKnowledgeForProject,
   MemoryFiles,
   parseDailyRecapMarkdown,
   parseStyleMarkdown,
+  renderDefaultKnowledgeMarkdown,
   renderStyleMarkdown,
   sanitizeProjectFileName,
   upsertDailyRecapMarkdown,
@@ -39,10 +41,6 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
         "纯寒暄消息跳过不建草稿。",
         "不确定的排期先说确认后同步。",
       ],
-      glossary: {
-        DoIP: "Diagnostics over IP | 车载以太网诊断协议",
-        OTA: "Over-The-Air 远程升级",
-      },
       contactPreferences: {
         "架构组群": "直接给结论和 Gerrit 链接",
       },
@@ -68,7 +66,7 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
       StyleProfileSchema.parse({
         ownerName: "测试用户",
         tone: "原始语气",
-        glossary: { CAN: "Controller Area Network" },
+        contactPreferences: { "核心开发群": "直接给结论与路径" },
       }),
     );
 
@@ -79,7 +77,7 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
 
     const reloaded = mem.loadStyleProfile();
     expect(reloaded.tone).toBe("极简、克制、工程化");
-    expect(reloaded.glossary.CAN).toBe("Controller Area Network");
+    expect(reloaded.contactPreferences["核心开发群"]).toBe("直接给结论与路径");
   });
 
   it("writes human-readable local Markdown files for projects and INDEX.md", () => {
@@ -226,17 +224,98 @@ describe("Markdown-first MemoryFiles (STYLE.md + projects/*.md)", () => {
     expect(ranged.sections.map((s) => s.date)).toEqual(["2026-12-01"]);
   });
 
-  it("preserves legitimate STYLE.md glossary/contact entries containing '暂无' during round-trip", () => {
+  it("preserves legitimate STYLE.md contact entries containing '暂无' during round-trip", () => {
     const home = makeTmpHome();
     const paths = resolveAssistantPaths(home);
     const mem = new MemoryFiles(paths);
     const profile = mem.loadStyleProfile();
-    profile.glossary.TBD = "暂无明确结论，待评审确认";
     profile.contactPreferences["测试组"] = "暂无固定模板，直接列缺陷单号";
     mem.saveStyleProfile(profile);
 
     const reloaded = mem.loadStyleProfile();
-    expect(reloaded.glossary.TBD).toBe("暂无明确结论，待评审确认");
     expect(reloaded.contactPreferences["测试组"]).toBe("暂无固定模板，直接列缺陷单号");
+  });
+
+  it("loads KNOWLEDGE.md strictly read-only, skips boilerplate-only templates, and bootstraps without overwriting", () => {
+    const home = makeTmpHome();
+    const paths = resolveAssistantPaths(home);
+    const mem = new MemoryFiles(paths);
+
+    // 1. Missing file -> read-only, never auto-created by loadManualKnowledge()
+    const missing = mem.loadManualKnowledge();
+    expect(missing.exists).toBe(false);
+    expect(missing.updatedAt).toBeNull();
+    expect(missing.content).toBe("");
+    expect(fs.existsSync(paths.knowledgePath)).toBe(false);
+
+    // 2. Bootstrap creates default template once; boilerplate-only template yields empty effective content (0 tokens)
+    expect(mem.bootstrapKnowledgeIfMissing()).toBe(true);
+    expect(fs.existsSync(paths.knowledgePath)).toBe(true);
+    const templateOnly = mem.loadManualKnowledge();
+    expect(templateOnly.exists).toBe(true);
+    expect(templateOnly.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(templateOnly.content).toBe("");
+
+    // 3. User edits KNOWLEDGE.md -> loaded verbatim (minus HTML comments), never overwritten by bootstrap
+    const customContent = [
+      renderDefaultKnowledgeMarkdown().trim(),
+      "",
+      "## ALPHA",
+      "- 对外统一按 v2.0 协议对接",
+      "",
+    ].join("\n");
+    fs.writeFileSync(paths.knowledgePath, customContent, "utf8");
+
+    expect(mem.bootstrapKnowledgeIfMissing()).toBe(false);
+    const loaded = mem.loadManualKnowledge();
+    expect(loaded.exists).toBe(true);
+    expect(loaded.content).toContain("## ALPHA");
+    expect(loaded.content).toContain("对外统一按 v2.0 协议对接");
+    expect(loaded.content).not.toContain("示例（取消注释后按需修改）");
+  });
+
+  it("extracts project-scoped sections from KNOWLEDGE.md accurately while supporting free-form notes", () => {
+    // Free-form markdown without `##` headings is passed through intact
+    const freeForm = "- 项目 ALPHA 对外统一口径 v2\n- 项目 BETA 冻结需求";
+    expect(extractKnowledgeForProject(freeForm, "ALPHA")).toBe(freeForm);
+
+    // Sectioned markdown returns custom preamble + global section + matching project section only
+    const sectioned = [
+      "# 人工项目知识库 (KNOWLEDGE.md)",
+      "",
+      "通用前置说明：内部代号与客户名不要混用。",
+      "",
+      "## 全局背景",
+      "- 所有对外接口文档以架构组评审版为准",
+      "",
+      "## ALPHA（核心平台）",
+      "- 别名：平台 A",
+      "- 固定口径：默认启用双区升级",
+      "",
+      "## EMAIL",
+      "- 邮件网关告警规则",
+      "",
+      "## AI（诊断助手）",
+      "- 仅做本地只读分析",
+    ].join("\n");
+
+    const forAlpha = extractKnowledgeForProject(sectioned, "ALPHA");
+    expect(forAlpha).toContain("通用前置说明");
+    expect(forAlpha).toContain("## 全局背景");
+    expect(forAlpha).toContain("## ALPHA（核心平台）");
+    expect(forAlpha).not.toContain("## EMAIL");
+    expect(forAlpha).not.toContain("## AI（诊断助手）");
+
+    // Short ASCII project token "AI" must NOT falsely match "EMAIL"
+    const forAi = extractKnowledgeForProject(sectioned, "AI");
+    expect(forAi).toContain("## 全局背景");
+    expect(forAi).toContain("## AI（诊断助手）");
+    expect(forAi).not.toContain("## EMAIL");
+    expect(forAi).not.toContain("## ALPHA");
+
+    // Unmatched project still receives global context (and no unrelated project sections)
+    const forUnknown = extractKnowledgeForProject(sectioned, "GAMMA");
+    expect(forUnknown).toContain("## 全局背景");
+    expect(forUnknown).not.toContain("## ALPHA");
   });
 });

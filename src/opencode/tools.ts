@@ -63,7 +63,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "get_context",
       description:
-        "Read personal Feishu style profile, configured local codebases, and structured living project briefs in one call.",
+        "Read personal Feishu style profile (`STYLE.md`), human-maintained project knowledge (`KNOWLEDGE.md`, read-only with mtime), configured local codebases, and structured living project briefs in one call.",
       input: z.object({
         includeBriefs: z
           .boolean()
@@ -73,6 +73,7 @@ export async function registerFeishuTools(
       options: { namespace: "feishu", codemode: true },
       execute: async (input) => {
         const config = runtime.getConfig();
+        const manualKnowledge = runtime.memoryFiles.loadManualKnowledge();
         const briefs =
           input.includeBriefs === false
             ? undefined
@@ -93,6 +94,13 @@ export async function registerFeishuTools(
         return jsonContent({
           styleProfile: runtime.memoryFiles.loadStyleProfile(),
           styleMarkdownPath: runtime.configStore.paths.stylePath,
+          knowledgeMarkdownPath: runtime.configStore.paths.knowledgePath,
+          manualKnowledge: manualKnowledge.content
+            ? {
+                updatedAt: manualKnowledge.updatedAt,
+                content: manualKnowledge.content,
+              }
+            : null,
           dailyDir: runtime.configStore.paths.dailyDir,
           projectsDir: runtime.configStore.paths.projectsDir,
           codebases: config.codebases,
@@ -529,7 +537,7 @@ export async function registerFeishuTools(
     editor.add({
       name: "collect_style_samples",
       description:
-        "Collect recent real outgoing Feishu replies (grouped by contact/chat), candidate glossary terms, and draft edit/reject feedback.",
+        "Collect recent real outgoing Feishu replies (grouped by contact/chat), draft edit/reject feedback, and project brief risk snapshots.",
       input: z.object({
         days: z.number().int().min(1).max(90).optional(),
         page_limit: z.number().int().min(1).max(20).optional(),
@@ -692,6 +700,7 @@ export async function registerFeishuTools(
         });
 
         let styleBootstrapped = false;
+        let knowledgeBootstrapped = false;
         try {
           let ownerName = "";
           try {
@@ -701,6 +710,7 @@ export async function registerFeishuTools(
             // Non-fatal if lark-cli is offline during config update
           }
           styleBootstrapped = runtime.memoryFiles.bootstrapStyleIfMissing(ownerName);
+          knowledgeBootstrapped = runtime.memoryFiles.bootstrapKnowledgeIfMissing();
         } catch {
           // Non-fatal if home directory is read-only
         }
@@ -710,6 +720,7 @@ export async function registerFeishuTools(
           ok: true,
           configPath: runtime.configStore.paths.configPath,
           styleBootstrapped,
+          knowledgeBootstrapped,
           codebasesCount: saved.codebases.length,
           modules: {
             inbox: saved.modules.inbox.enabled,

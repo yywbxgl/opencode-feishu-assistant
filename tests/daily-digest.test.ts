@@ -548,4 +548,119 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     expect(evidence.sentMessages.map((m) => m.messageId)).toEqual(["om_human"]);
     expect(evidence.conversationContexts.map((c) => c.chatId)).toEqual(["oc_human_1"]);
   });
+
+  it("injects matching KNOWLEDGE.md section with mtime into project evening digest distillation and never modifies KNOWLEDGE.md", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-digest-knowledge-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    cfgStore.update((cfg) => {
+      cfg.modules.archive.enabled = false;
+      cfg.modules.dailyDigest.personalRecap.enabled = false;
+    });
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const knowledgeRaw = [
+      "# 人工项目知识库 (KNOWLEDGE.md)",
+      "",
+      "## 全局背景",
+      "- 统一口径：对外不承诺未评审排期",
+      "",
+      "## ALPHA",
+      "- 别名：核心诊断平台",
+      "- 固定口径：默认采用 ISO 13400",
+      "",
+      "## BETA",
+      "- 仅 BETA 相关，不应混入 ALPHA 蒸馏",
+      "",
+    ].join("\n");
+    fs.writeFileSync(cfgStore.paths.knowledgePath, knowledgeRaw, "utf8");
+
+    const msgTime = "2026-12-31T10:00:00Z";
+    const msgTimeMs = Date.parse(msgTime);
+    storage.updateChatSyncCursor({
+      chatId: "oc_alpha",
+      chatName: "ALPHA Core",
+      project: "ALPHA",
+      lastMessageTime: msgTime,
+      lastMessageTimeMs: msgTimeMs,
+    });
+    storage.upsertArchiveMessages([
+      {
+        messageId: "om_alpha_1",
+        chatId: "oc_alpha",
+        chatName: "ALPHA Core",
+        project: "ALPHA",
+        senderId: "ou_dev",
+        senderName: "Bob",
+        senderType: "user",
+        msgType: "text",
+        content: "ALPHA 今日已发布 v2.1 基线，原有超时阻塞已关闭",
+        createTime: msgTime,
+        createTimeMs: msgTimeMs,
+        threadId: null,
+        replyTo: null,
+        appLink: "",
+        isNoise: false,
+      },
+    ]);
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_1",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Me" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, data: { message_id: "om_card_1" } }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const archive = new ArchiveService(storage, lark, cfgStore);
+    const digest = new DailyDigestService(storage, lark, cfgStore, archive);
+
+    let capturedPrompt = "";
+    const cognition = {
+      hasStatelessGeneration: () => true,
+      generateText: vi.fn(async () => ({ text: "" })),
+      generateStructured: vi.fn(async ({ prompt }: { prompt: string }) => {
+        capturedPrompt = prompt;
+        return {
+          patch: {
+            currentBaseline: "v2.1 已发布",
+            addRecentUpdates: [{ date: "2026-12-31", summary: "发布 v2.1 并关闭超时阻塞" }],
+          },
+          items: [{ text: "ALPHA 已发布 v2.1 基线，超时阻塞已关闭", highlighted: true }],
+        } as never;
+      }),
+      sendPhonePush: vi.fn(async () => {}),
+      clearPhonePush: vi.fn(async () => {}),
+      createAndPrompt: vi.fn(async () => ({ sessionId: "unused" })),
+    };
+
+    const res = await digest.runDailyDigestCycle(cognition, { dateLabel: "2026-12-31" });
+    expect(res.summary).toContain("projects=1");
+    expect(capturedPrompt).toContain("KNOWLEDGE.md");
+    expect(capturedPrompt).toContain("核心诊断平台");
+    expect(capturedPrompt).toContain("对外不承诺未评审排期");
+    expect(capturedPrompt).not.toContain("不应混入 ALPHA 蒸馏");
+    expect(capturedPrompt).toContain("冲突裁决规则");
+
+    // KNOWLEDGE.md must remain byte-for-byte untouched
+    expect(fs.readFileSync(cfgStore.paths.knowledgePath, "utf8")).toBe(knowledgeRaw);
+  });
 });

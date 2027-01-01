@@ -7,10 +7,7 @@ import { CardActionRouter } from "../src/core/card-router.js";
 import { LarkCliClient, type LarkCommandRunner } from "../src/core/lark-client.js";
 import { MemoryFiles } from "../src/core/memory-files.js";
 import { AssistantStorage } from "../src/core/storage.js";
-import {
-  extractCandidateGlossaryTerms,
-  StyleReviewService,
-} from "../src/modules/style-review/service.js";
+import { StyleReviewService } from "../src/modules/style-review/service.js";
 
 describe("StyleReview module (sampling + one-click Feishu card apply closure)", () => {
   const tempDirs: string[] = [];
@@ -19,14 +16,6 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
   afterEach(() => {
     for (const s of stores.splice(0)) s.close();
     for (const d of tempDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
-  it("extracts frequent new acronyms not yet in glossary", () => {
-    const terms = extractCandidateGlossaryTerms(
-      ["今天排查了 SOMEIP 路由", "SOMEIP 订阅超时，顺便看了下 UDS 和 SOMEIP"],
-      { UDS: "Unified Diagnostic Services" },
-    );
-    expect(terms).toEqual([{ term: "SOMEIP", count: 3 }]);
   });
 
   it("applies style proposal directly into STYLE.md when user clicks Feishu card button", async () => {
@@ -58,14 +47,13 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     styleReview.registerCardHandlers(router);
 
     const { proposal } = await styleReview.saveAndPushProposal({
-      summary: "新增 SOMEIP 术语与联系人偏好",
+      summary: "新增回复规则与联系人偏好",
       changes: [
         {
           id: "chg_1",
-          type: "glossary_upsert",
-          key: "SOMEIP",
-          value: "车载以太网面向服务通信协议",
-          description: "补充 SOMEIP 缩写定义",
+          type: "reply_rule_add",
+          value: "技术问题排查先给结论再附日志路径",
+          description: "补充技术排查回复规则",
         },
         {
           id: "chg_2",
@@ -99,12 +87,12 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
       "chg_3",
     ]);
     const updatedCardJson = JSON.stringify(callbackRes.updatedCard);
-    expect(updatedCardJson).toContain("✅ **[术语] SOMEIP**");
+    expect(updatedCardJson).toContain("✅ **[回复规则] 补充技术排查回复规则**");
     expect(updatedCardJson).toContain("⏭️ <font color='grey'>[联系人偏好] 张三（未勾选跳过）</font>");
     expect(updatedCardJson).toContain("采纳 2/3 项");
 
     const updatedStyle = new MemoryFiles(cfgStore.paths).loadStyleProfile();
-    expect(updatedStyle.glossary.SOMEIP).toBe("车载以太网面向服务通信协议");
+    expect(updatedStyle.replyRules).toContain("技术问题排查先给结论再附日志路径");
     // chg_2 was unchecked -> MUST NOT be written
     expect(updatedStyle.contactPreferences["张三"]).toBeUndefined();
     expect(updatedStyle.maxReplySentences).toBe(4);
@@ -306,8 +294,8 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     const { proposal } = await styleReview.saveAndPushProposal({
       summary: "重复 ID 去重与全不选测试",
       changes: [
-        { id: "chg_1", type: "glossary_upsert", key: "DOIP", value: "诊断协议", description: "术语1" },
-        { id: "chg_1", type: "glossary_upsert", key: "OTA", value: "空中升级", description: "术语2" },
+        { id: "chg_1", type: "contact_preference_upsert", key: "Alice", value: "直接给结论", description: "偏好1" },
+        { id: "chg_1", type: "contact_preference_upsert", key: "Bob", value: "附带链接", description: "偏好2" },
       ],
     });
     const storedChanges = JSON.parse(proposal.changesJson) as Array<{ id: string }>;
@@ -325,7 +313,7 @@ describe("StyleReview module (sampling + one-click Feishu card apply closure)", 
     expect(emptySubmitRes.action).toBe("style:reject");
     expect(storage.getStyleProposal(proposal.proposalId)?.status).toBe("rejected");
     const styleAfter = new MemoryFiles(cfgStore.paths).loadStyleProfile();
-    expect(styleAfter.glossary.DOIP).toBeUndefined();
-    expect(styleAfter.glossary.OTA).toBeUndefined();
+    expect(styleAfter.contactPreferences.Alice).toBeUndefined();
+    expect(styleAfter.contactPreferences.Bob).toBeUndefined();
   });
 });

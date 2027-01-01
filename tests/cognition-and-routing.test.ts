@@ -304,14 +304,14 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
       generateText: vi.fn(async () => ({ text: "{}" })),
       generateStructured: vi.fn(async ({ schema }) =>
         schema.parse({
-          summary: "新增高频诊断术语 UDS",
+          summary: "新增联系人沟通偏好",
           changes: [
             {
               id: "chg_1",
-              type: "glossary_upsert",
-              key: "UDS",
-              value: "Unified Diagnostic Services 统一诊断服务",
-              description: "补充常用术语 UDS",
+              type: "contact_preference_upsert",
+              key: "架构组群",
+              value: "技术沟通直接给结论与日志路径",
+              description: "补充架构组群沟通偏好",
             },
           ],
         }),
@@ -334,8 +334,8 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
 
     // Verify STYLE.md is updated on disk!
     const styleMd = fs.readFileSync(configStore.paths.stylePath, "utf8");
-    expect(styleMd).toContain("UDS");
-    expect(styleMd).toContain("Unified Diagnostic Services");
+    expect(styleMd).toContain("架构组群");
+    expect(styleMd).toContain("技术沟通直接给结论与日志路径");
 
     storage.close();
   });

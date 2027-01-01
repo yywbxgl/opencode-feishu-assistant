@@ -1355,4 +1355,101 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(updatedCardJson).toContain("@Alice 已处理");
     expect(updatedCardJson).not.toContain("<at user_id=");
   });
+
+  it("injects read-only KNOWLEDGE.md (with mtime and conflict-escalation rule) into L1 routing and L2 triage prompts", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-inbox-knowledge-"));
+    tempDirs.push(dir);
+    const cfgStore = new ConfigStore(dir);
+    cfgStore.update((cfg) => {
+      cfg.modules.inbox.debounceSeconds = 0;
+    });
+    const storage = new AssistantStorage(cfgStore.paths.dbPath);
+    stores.push(storage);
+
+    const knowledgeRaw = "## ALPHA\n- 固定口径：对外统一按 v2.0 协议交付\n";
+    fs.writeFileSync(cfgStore.paths.knowledgePath, knowledgeRaw, "utf8");
+
+    const runner = vi.fn<LarkCommandRunner>(async (_exe, args) => {
+      if (args[0] === "auth") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            appId: "cli_app",
+            identities: {
+              user: { available: true, openId: "ou_me", userName: "Owner" },
+              bot: { available: true },
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args.includes("+messages-search") && args.includes("p2p")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              messages: [
+                {
+                  message_id: "om_k_1",
+                  chat_id: "oc_k_1",
+                  chat_type: "p2p",
+                  chat_name: "Alice",
+                  sender: { id: "ou_alice", name: "Alice" },
+                  msg_type: "text",
+                  create_time: new Date(Date.now() - 120_000).toISOString(),
+                  content: "ALPHA 现在对外协议是按 v1 还是 v2？",
+                },
+              ],
+            },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, data: { messages: [] } }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
+    const inbox = new InboxService(storage, lark, cfgStore);
+
+    let capturedL1Prompt = "";
+    let capturedL2Prompt = "";
+    const cognition = {
+      hasStatelessGeneration: () => true,
+      generateText: vi.fn(async () => ({ text: "" })),
+      generateStructured: vi.fn(async ({ prompt }: { prompt: string }) => {
+        capturedL1Prompt = prompt;
+        return {
+          decision: "deep_research" as const,
+          reason: "需核实协议版本最新群聊动态",
+          analysis: "",
+          replyText: "",
+          suggestedTasks: [],
+        } as never;
+      }),
+      sendPhonePush: vi.fn(async () => {}),
+      clearPhonePush: vi.fn(async () => {}),
+      createAndPrompt: vi.fn(async (p: { title: string; promptBuilder: (id: string) => string }) => {
+        capturedL2Prompt = p.promptBuilder("ses_k_1");
+        return { sessionId: "ses_k_1" };
+      }),
+    };
+
+    const res = await inbox.runPollCycle(cognition);
+    expect(res.sessionId).toBe("ses_k_1");
+    expect(capturedL1Prompt).toContain("KNOWLEDGE.md");
+    expect(capturedL1Prompt).toContain("对外统一按 v2.0 协议交付");
+    expect(capturedL1Prompt).toContain("deep_research");
+    expect(capturedL2Prompt).toContain("KNOWLEDGE.md");
+    expect(capturedL2Prompt).toContain("manualKnowledge.updatedAt");
+    expect(fs.readFileSync(cfgStore.paths.knowledgePath, "utf8")).toBe(knowledgeRaw);
+  });
 });

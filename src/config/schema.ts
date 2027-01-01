@@ -102,7 +102,6 @@ export const StyleProfileSchema = z.object({
     "不确定能否立即承诺的排期或变更，用“我先看下/确认下，晚点同步”类稳妥措辞。",
     "群内回复直接切入重点，避免长篇大论和邮件式敬语。",
   ]),
-  glossary: z.record(z.string(), z.string()).default({}),
   contactPreferences: z.record(z.string(), z.string()).default({}),
   signOff: z.string().default(""),
 });

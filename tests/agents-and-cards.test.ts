@@ -47,7 +47,7 @@ const SAMPLE_DRAFT = {
 const SAMPLE_PROPOSAL = {
   proposalId: "stp_1",
   status: "pending" as const,
-  summary: "新增 2 条术语",
+  summary: "新增 2 条沟通偏好",
   changesJson: "[]",
   statsJson: "{}",
   botNotifyMessageId: null,
@@ -215,10 +215,10 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
         buildStyleProposalCard(SAMPLE_PROPOSAL, [
           {
             id: "chg_1",
-            type: "glossary_upsert",
-            key: "DoIP",
-            value: "基于 IP 的汽车诊断协议（ISO 13400）",
-            description: "新增 DoIP 术语",
+            type: "contact_preference_upsert",
+            key: "架构组群",
+            value: "直接给结论与复现日志路径",
+            description: "新增架构组群沟通偏好",
             evidence: "本周出现 5 次完整上下文依据，绝不截断展示。",
           },
           {
@@ -268,10 +268,10 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
             changesJson: JSON.stringify([
               {
                 id: "chg_1",
-                type: "glossary_upsert",
-                key: "DoIP",
-                value: "基于 IP 的汽车诊断协议（ISO 13400）",
-                description: "新增 DoIP 术语",
+                type: "contact_preference_upsert",
+                key: "架构组群",
+                value: "直接给结论与复现日志路径",
+                description: "新增架构组群沟通偏好",
                 evidence: "本周出现 5 次完整上下文依据。",
               },
               {
@@ -342,10 +342,10 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
     const changes = [
       {
         id: "chg_1",
-        type: "glossary_upsert",
-        key: "DoIP",
-        value: "基于 IP 的汽车诊断协议（ISO 13400）",
-        description: "新增 DoIP 术语",
+        type: "contact_preference_upsert",
+        key: "架构组群",
+        value: "直接给结论与复现日志路径",
+        description: "新增架构组群沟通偏好",
         evidence: "本周出现 5 次完整上下文依据。",
       },
       {
@@ -372,8 +372,8 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
     const elements = (resolvedCard.body as { elements: Record<string, unknown>[] }).elements;
     expect(elements.some((el) => el.tag === "form" || el.tag === "checker")).toBe(false);
     const json = JSON.stringify(resolvedCard);
-    expect(json).toContain("✅ **[术语] DoIP**");
-    expect(json).toContain("已写入：`DoIP` → 基于 IP 的汽车诊断协议（ISO 13400）");
+    expect(json).toContain("✅ **[联系人偏好] 架构组群**");
+    expect(json).toContain("已写入：`架构组群` → 直接给结论与复现日志路径");
     expect(json).toContain("⏭️ <font color='grey'>[回复规则] 新增回复规则（未勾选跳过）</font>");
     expect(json).toContain("原建议：排查结论优先给出复现步骤");
     expect(json).toContain("查看全部完整样本依据（2 条，点击展开）");
@@ -432,10 +432,10 @@ describe("Agent registration, model parser & Card 2.0 strict validation", () => 
       SAMPLE_PROPOSAL,
       Array.from({ length: 6 }, (_, i) => ({
         id: `chg_${i + 1}`,
-        type: "glossary_upsert",
-        key: `TERM_${i + 1}`,
-        value: "定义说明",
-        description: "补充术语",
+        type: "contact_preference_upsert",
+        key: `CONTACT_${i + 1}`,
+        value: "沟通偏好说明",
+        description: "补充联系人偏好",
         evidence: "完整历史上下文依据。".repeat(800),
       })),
     );

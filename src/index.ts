@@ -40,11 +40,13 @@ export type { CognitiveRuntime } from "./core/cognition.js";
 export { acquireSharedRuntime } from "./core/coordinator.js";
 export { LarkCliClient, LarkCliError } from "./core/lark-client.js";
 export {
+  extractKnowledgeForProject,
   formatPersonalRecapItem,
   MemoryFiles,
   parseDailyRecapMarkdown,
   parseStyleMarkdown,
   renderDailyRecapBody,
+  renderDefaultKnowledgeMarkdown,
   renderStyleMarkdown,
   sanitizeProjectFileName,
   upsertDailyRecapMarkdown,
@@ -53,6 +55,7 @@ export type {
   DailyRecapQueryOptions,
   DailyRecapQueryResult,
   DailyRecapSection,
+  ManualKnowledgeDocument,
   PersonalRecapItem,
 } from "./core/memory-files.js";
 export { AssistantScheduler, isWithinActiveHours } from "./core/scheduler.js";
@@ -85,7 +88,6 @@ export {
 export { buildTriagePrompt } from "./modules/inbox/prompt.js";
 export { InboxL1DecisionSchema, InboxService } from "./modules/inbox/service.js";
 export {
-  extractCandidateGlossaryTerms,
   StyleChangeSchema,
   StyleReviewService,
 } from "./modules/style-review/service.js";

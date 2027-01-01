@@ -531,8 +531,8 @@ describe("AssistantStorage (SQLite + FTS5 + State Machines)", () => {
   it("manages style proposals and project briefs", () => {
     const storage = makeStorage();
     const proposal = storage.createStyleProposal({
-      summary: "Add 2 glossary terms",
-      changesJson: JSON.stringify([{ id: "chg_1", type: "glossary_upsert" }]),
+      summary: "Add 2 reply rules",
+      changesJson: JSON.stringify([{ id: "chg_1", type: "reply_rule_add" }]),
     });
     expect(proposal.status).toBe("pending");
 

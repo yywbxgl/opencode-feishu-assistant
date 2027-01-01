@@ -145,9 +145,8 @@ function makeSmokeStyleFixture(): {
   const changes: StyleProposalCardChange[] = [
     {
       id: "chg_smoke_1",
-      type: "glossary_upsert",
-      key: "SMOKE",
-      value: "端到端冒烟演练（Dry-Run，不会写入真实 STYLE.md）",
+      type: "reply_rule_add",
+      value: "端到端冒烟演练规则（Dry-Run，不会写入真实 STYLE.md）",
       description: "用于验证风格提案卡片勾选与实时回调刷新",
       evidence: `Smoke run at ${now}`,
     },
@@ -546,7 +545,7 @@ export class SmokeTestService {
 
           return {
             status: "PASS",
-            detail: `effective=${samples.stats.effectiveMessages}, terms=${samples.candidateTerms?.length ?? 0}, daily=${dailyRes.action}, cardsValidated=7`,
+            detail: `effective=${samples.stats.effectiveMessages}, feedback=${samples.stats.draftEdits + samples.stats.draftRejects}, daily=${dailyRes.action}, cardsValidated=7`,
           };
         });
 

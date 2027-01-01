@@ -57,17 +57,6 @@ export function renderStyleMarkdown(profile: StyleProfile): string {
     }
   }
 
-  lines.push("", "## 专业术语与缩写表 (Glossary)");
-  const glossaryEntries = Object.entries(normalized.glossary).sort(([a], [b]) => a.localeCompare(b));
-  if (glossaryEntries.length === 0) {
-    lines.push("- （暂无术语条目）");
-  } else {
-    lines.push("| 术语 / 缩写 | 含义 / 规范用法 |", "| :--- | :--- |");
-    for (const [k, v] of glossaryEntries) {
-      lines.push(`| ${escapePipe(k)} | ${escapePipe(v)} |`);
-    }
-  }
-
   lines.push("", "## 联系人与群沟通偏好 (Contact Preferences)");
   const contactEntries = Object.entries(normalized.contactPreferences).sort(([a], [b]) =>
     a.localeCompare(b),
@@ -105,7 +94,7 @@ function parseBulletOrTableMap(sectionLines: string[]): Record<string, string> {
         .map((c) => unescapePipe(c));
       if (cells.length < 2) continue;
       const [key, val] = cells;
-      if (!key || /^:?-+:?$/.test(key) || key === "术语 / 缩写" || key === "联系人 / 群") {
+      if (!key || /^:?-+:?$/.test(key) || key === "联系人 / 群") {
         continue;
       }
       if (val !== undefined) {
@@ -201,9 +190,6 @@ export function parseStyleMarkdown(markdown: string): StyleProfile {
     replyRules = parsedRules;
   }
 
-  const glossaryLines = findSection(["术语", "glossary"]);
-  const glossary = glossaryLines ? parseBulletOrTableMap(glossaryLines) : base.glossary;
-
   const contactLines = findSection(["联系人", "contact"]);
   const contactPreferences = contactLines
     ? parseBulletOrTableMap(contactLines)
@@ -215,7 +201,6 @@ export function parseStyleMarkdown(markdown: string): StyleProfile {
     tone,
     maxReplySentences,
     replyRules,
-    glossary,
     contactPreferences,
     signOff,
   });
@@ -395,6 +380,143 @@ export function upsertDailyRecapMarkdown(
   };
 }
 
+export interface ManualKnowledgeDocument {
+  path: string;
+  exists: boolean;
+  updatedAt: string | null;
+  /** Effective user-authored Markdown (empty string when file is missing or only contains default boilerplate/comments). */
+  content: string;
+}
+
+const DEFAULT_KNOWLEDGE_HEADER_LINES = [
+  "# 人工项目知识库 (KNOWLEDGE.md)",
+  "",
+  "> 本文件由你本人手动维护，程序仅只读引用、绝不自动改写或覆盖。",
+  "> 建议按 `## <项目名>` 分节记录关键背景、核心文档入口、固定口径或极少数内部黑话（也可自由书写）；与自动活文档存在差异时，系统会结合文件修改时间与近期群聊证据综合裁决。",
+];
+
+const DEFAULT_KNOWLEDGE_BOILERPLATE_SET = new Set(
+  DEFAULT_KNOWLEDGE_HEADER_LINES.map((l) => l.trim()).filter(Boolean),
+);
+
+export function renderDefaultKnowledgeMarkdown(): string {
+  return [
+    ...DEFAULT_KNOWLEDGE_HEADER_LINES,
+    "",
+    "<!--",
+    "示例（取消注释后按需修改）：",
+    "## 全局背景",
+    "- 跨项目通用的角色分工、环境约定或对外口径",
+    "",
+    "## ALPHA",
+    "- 定位与别名：核心诊断平台（内部别称 XX）",
+    "- 固定口径：对外统一按 v2.0 协议对接",
+    "- 核心入口：https://example.invalid/alpha",
+    "-->",
+    "",
+  ].join("\n");
+}
+
+function stripHtmlComments(markdown: string): string {
+  return markdown.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+function isBoilerplateOnly(strippedMarkdown: string): boolean {
+  const nonEmptyLines = strippedMarkdown
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (nonEmptyLines.length === 0) return true;
+  return nonEmptyLines.every((line) => DEFAULT_KNOWLEDGE_BOILERPLATE_SET.has(line));
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesProjectToken(haystackLower: string, tokenLower: string): boolean {
+  if (!tokenLower) return false;
+  if (/^[a-z0-9_-]+$/.test(tokenLower)) {
+    const re = new RegExp(`(?<![a-z0-9])${escapeRegExp(tokenLower)}(?![a-z0-9])`);
+    return re.test(haystackLower);
+  }
+  return haystackLower.includes(tokenLower);
+}
+
+function isGlobalKnowledgeHeading(heading: string): boolean {
+  const lower = heading.trim().toLowerCase();
+  return ["全局", "通用", "公共", "global", "general", "common"].some((kw) => lower.includes(kw));
+}
+
+function matchesProjectHeading(heading: string, project: string): boolean {
+  const h = heading.trim().toLowerCase();
+  const p = project.trim().toLowerCase();
+  if (!h || !p) return false;
+  if (h === p) return true;
+  if (matchesProjectToken(h, p)) return true;
+  const headingPrimary = h.split(/[\s（(—\-:：/]+/).find(Boolean) ?? "";
+  if (headingPrimary.length >= 2 && matchesProjectToken(p, headingPrimary)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Extract the relevant portion of `KNOWLEDGE.md` for a single project (for daily digest distillation):
+ * - If the file has no `##` sections (free-form notes), returns the full effective content.
+ * - If the file uses `##` sections, returns any non-boilerplate preamble, global sections, and
+ *   sections whose heading matches `project`. Returns `""` if no section applies.
+ */
+export function extractKnowledgeForProject(markdown: string, project: string): string {
+  const stripped = stripHtmlComments(markdown).replace(/\r\n/g, "\n").trim();
+  if (!stripped || isBoilerplateOnly(stripped)) return "";
+
+  const lines = stripped.split("\n");
+  const preambleLines: string[] = [];
+  const sections: Array<{ heading: string; lines: string[] }> = [];
+  let current: { heading: string; lines: string[] } | null = null;
+
+  for (const line of lines) {
+    const h2 = line.match(/^##\s+(.+?)\s*$/);
+    if (h2) {
+      current = { heading: h2[1]!.trim(), lines: [line] };
+      sections.push(current);
+      continue;
+    }
+    if (current) {
+      current.lines.push(line);
+    } else {
+      preambleLines.push(line);
+    }
+  }
+
+  if (sections.length === 0) {
+    return stripped;
+  }
+
+  const preambleCustom = preambleLines
+    .filter((line) => {
+      const t = line.trim();
+      return t.length > 0 && !DEFAULT_KNOWLEDGE_BOILERPLATE_SET.has(t);
+    })
+    .join("\n")
+    .trim();
+
+  const matchedBlocks: string[] = [];
+  if (preambleCustom) {
+    matchedBlocks.push(preambleCustom);
+  }
+  for (const sec of sections) {
+    if (isGlobalKnowledgeHeading(sec.heading) || matchesProjectHeading(sec.heading, project)) {
+      const body = sec.lines.join("\n").trim();
+      if (body) matchedBlocks.push(body);
+    }
+  }
+
+  return matchedBlocks.join("\n\n").trim();
+}
+
 export class MemoryFiles {
   readonly paths: AssistantPaths;
 
@@ -453,6 +575,38 @@ export class MemoryFiles {
       }
     }
     return fs.readFileSync(this.paths.stylePath, "utf8");
+  }
+
+  /**
+   * Read the human-maintained `KNOWLEDGE.md` in strict read-only mode.
+   * Never creates or overwrites the file; returns empty `content` when missing
+   * or when the file still contains only the default template/comments.
+   */
+  loadManualKnowledge(): ManualKnowledgeDocument {
+    const filePath = this.paths.knowledgePath;
+    if (!fs.existsSync(filePath)) {
+      return { path: filePath, exists: false, updatedAt: null, content: "" };
+    }
+    try {
+      const raw = fs.readFileSync(filePath, "utf8");
+      const stat = fs.statSync(filePath);
+      const updatedAt = stat.mtime.toISOString();
+      const stripped = stripHtmlComments(raw).replace(/\r\n/g, "\n").trim();
+      const content = !stripped || isBoilerplateOnly(stripped) ? "" : stripped;
+      return { path: filePath, exists: true, updatedAt, content };
+    } catch {
+      return { path: filePath, exists: false, updatedAt: null, content: "" };
+    }
+  }
+
+  /**
+   * Create an initial `KNOWLEDGE.md` template if it does not exist yet.
+   * Never overwrites an existing `KNOWLEDGE.md`.
+   */
+  bootstrapKnowledgeIfMissing(): boolean {
+    if (fs.existsSync(this.paths.knowledgePath)) return false;
+    atomicWriteUtf8(this.paths.knowledgePath, renderDefaultKnowledgeMarkdown());
+    return true;
   }
 
   writeProjectBriefMarkdown(project: string, markdown: string): string {

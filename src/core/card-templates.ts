@@ -652,7 +652,6 @@ export interface StyleProposalCardChange {
 }
 
 const STYLE_TYPE_LABELS: Record<string, string> = {
-  glossary_upsert: "术语",
   contact_preference_upsert: "联系人偏好",
   reply_rule_add: "回复规则",
   reply_rule_remove: "清理回复规则",

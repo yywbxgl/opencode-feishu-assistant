@@ -1060,6 +1060,13 @@ export class InboxService {
     // L1 Smart Pre-Triage Router (one decision per conversation batch to prevent fragmented cards)
     if (cognition.hasStatelessGeneration()) {
       const style = this.memoryFiles.loadStyleProfile();
+      const manualKnowledge = this.memoryFiles.loadManualKnowledge();
+      const MAX_L1_KNOWLEDGE_CHARS = 2500;
+      const l1KnowledgeSnippet = manualKnowledge.content
+        ? manualKnowledge.content.length > MAX_L1_KNOWLEDGE_CHARS
+          ? `${manualKnowledge.content.slice(0, MAX_L1_KNOWLEDGE_CHARS)}\n...（已截断，完整内容见 KNOWLEDGE.md）`
+          : manualKnowledge.content
+        : "";
       const projectBriefSummaries = this.storage.listProjectBriefs().map((b) => ({
         project: b.project,
         title: b.title,
@@ -1130,11 +1137,15 @@ export class InboxService {
               tone: style.tone,
               maxReplySentences: style.maxReplySentences,
               replyRules: style.replyRules,
-              glossary: style.glossary,
               contactPreferences: style.contactPreferences,
             })}`,
             `已知本地代码库：${JSON.stringify(config.codebases.map((c) => ({ name: c.name, keywords: c.keywords })))}`,
             `已沉淀项目活文档：${JSON.stringify(projectBriefSummaries)}`,
+            ...(l1KnowledgeSnippet
+              ? [
+                  `用户手工维护的项目知识（KNOWLEDGE.md，最后修改时间：${manualKnowledge.updatedAt ?? "未知"}；静态背景与固定口径可信度高于自动摘要，但若与当前聊天或近期动态存在明显状态/口径冲突且拿不准，请直接判为 deep_research 交由 L2 查证）：\n${l1KnowledgeSnippet}`,
+                ]
+              : []),
             "",
             wrapUntrustedData(
               "untrusted_feishu_messages",

@@ -12,6 +12,7 @@ export interface AssistantPaths {
   configPath: string;
   dbPath: string;
   stylePath: string;
+  knowledgePath: string;
   dailyDir: string;
   projectsDir: string;
 }
@@ -34,6 +35,7 @@ export function resolveAssistantPaths(overrideHomeDir?: string): AssistantPaths 
     configPath: path.join(homeDir, "config.json"),
     dbPath: path.join(homeDir, "assistant.db"),
     stylePath: path.join(homeDir, "STYLE.md"),
+    knowledgePath: path.join(homeDir, "KNOWLEDGE.md"),
     dailyDir: path.join(homeDir, "daily"),
     projectsDir: path.join(homeDir, "projects"),
   };

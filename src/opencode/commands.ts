@@ -20,7 +20,7 @@ export async function registerFeishuCommands(
           "     * 若 `list_feed_tags` **有标签**：请直接根据标签名自动拟一份简明推荐表（含建议的短项目名 `tagRules`、以及疑似非工作/闲聊标签的排除建议 `excludeTags`），让我直接说“确认”或指出要微调的条目；",
           "     * 若 `list_feed_tags` **没有任何标签**：明确告知我目前未检测到飞书会话标签，建议直接开启 `modules.archive.includeShortcuts: true`（先自动同步飞书置顶群），并顺带提示以后随时可在飞书新建会话标签自动接入。",
           "   - **本地代码库（纯可选进阶项）**：不配完全不影响核心功能；若我希望收件箱遇到代码/技术问题时自动定位本地仓库，只需告诉你常用代码父目录（如 `~/code`），由你自动扫描一级 git 仓库并结合目录名/`README` 生成 `codebases`（`name` / `path` / `keywords` / `description`）草案给我一次确认，不需要则直接跳过。",
-          "4. 待我回复确认后，调用 `feishu.update_config` 保存配置（首次会自动用本人姓名初始化 `STYLE.md`）并立即重新加载定时任务，最后提醒我可用 `/feishu-status` 或 `/feishu-smoke` 验证生效。",
+          "4. 待我回复确认后，调用 `feishu.update_config` 保存配置（首次会自动用本人姓名初始化 `STYLE.md` 并生成只读人工知识库模板 `KNOWLEDGE.md`）并立即重新加载定时任务，最后提醒我可用 `/feishu-status` 或 `/feishu-smoke` 验证生效。",
           prompt.text ? `\n补充说明：${prompt.text}` : "",
         ]
           .filter(Boolean)

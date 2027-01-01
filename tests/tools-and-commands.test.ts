@@ -443,7 +443,18 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     const contextRes = await invokeTool(tools, "get_context", {});
     expect(contextRes.styleProfile).toBeDefined();
     expect(contextRes.styleMarkdownPath).toBe(runtime.configStore.paths.stylePath);
+    expect(contextRes.knowledgeMarkdownPath).toBe(runtime.configStore.paths.knowledgePath);
+    expect(contextRes.manualKnowledge).toBeNull();
     expect(contextRes.codebases).toEqual([]);
+
+    // When user adds content to KNOWLEDGE.md, get_context exposes content + mtime read-only
+    const manualKnowledgeText = "# 人工项目知识库 (KNOWLEDGE.md)\n\n## ALPHA\n- 固定口径：默认双区升级\n";
+    fs.writeFileSync(runtime.configStore.paths.knowledgePath, manualKnowledgeText, "utf8");
+    const contextWithKnowledge = await invokeTool(tools, "get_context", {});
+    const mk = contextWithKnowledge.manualKnowledge as { updatedAt: string; content: string } | null;
+    expect(mk).not.toBeNull();
+    expect(mk?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(mk?.content).toContain("默认双区升级");
 
     // 2. get_message_context (resolves out-of-window reply_to)
     const msgCtxRes = await invokeTool(tools, "get_message_context", {
@@ -585,14 +596,14 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
     expect(samplesRes.ok).toBe(true);
 
     const proposalRes = await invokeTool(tools, "save_style_proposal", {
-      summary: "建议新增 SOMEIP 术语",
+      summary: "建议新增架构组群沟通偏好",
       changes: [
         {
-          id: "chg_someip",
-          type: "glossary_upsert",
-          key: "SOMEIP",
-          value: "车载以太网服务通信协议",
-          description: "新增术语 SOMEIP",
+          id: "chg_arch",
+          type: "contact_preference_upsert",
+          key: "架构组群",
+          value: "技术问题先给结论再附复现日志路径",
+          description: "新增架构组群沟通偏好",
         },
       ],
     });
