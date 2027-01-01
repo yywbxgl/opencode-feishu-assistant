@@ -18,7 +18,24 @@ import {
   renderProjectBriefMarkdown,
 } from "../src/modules/daily-digest/project-briefs.js";
 import { DailyDigestService } from "../src/modules/daily-digest/service.js";
-import type { SessionLauncher } from "../src/modules/inbox/service.js";
+import type { CognitiveRuntime } from "../src/core/cognition.js";
+
+function makeL2OnlyRuntime(
+  createAndPrompt: CognitiveRuntime["createAndPrompt"],
+): CognitiveRuntime {
+  return {
+    hasStatelessGeneration: () => false,
+    generateText: vi.fn(async () => {
+      throw new Error("stateless disabled");
+    }),
+    generateStructured: vi.fn(async () => {
+      throw new Error("stateless disabled");
+    }),
+    sendPhonePush: vi.fn(async () => {}),
+    clearPhonePush: vi.fn(async () => {}),
+    createAndPrompt,
+  };
+}
 
 describe("Dual-track DailyDigest module (project briefs + personal daily recap)", () => {
   const tempDirs: string[] = [];
@@ -228,8 +245,10 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     const archive = new ArchiveService(storage, lark, cfgStore);
     const digest = new DailyDigestService(storage, lark, cfgStore, archive);
 
-    const createAndPrompt = vi.fn<SessionLauncher["createAndPrompt"]>();
-    const res = await digest.runDailyDigestCycle({ createAndPrompt }, { dateLabel: "2026-12-26" });
+    const createAndPrompt = vi.fn<CognitiveRuntime["createAndPrompt"]>();
+    const res = await digest.runDailyDigestCycle(makeL2OnlyRuntime(createAndPrompt), {
+      dateLabel: "2026-12-26",
+    });
     expect(res.sessionId).toBeNull();
     expect(createAndPrompt).not.toHaveBeenCalled();
     expect(sentCards).toHaveLength(2);
@@ -277,8 +296,10 @@ describe("Dual-track DailyDigest module (project briefs + personal daily recap)"
     const archive = new ArchiveService(storage, lark, cfgStore);
     const digest = new DailyDigestService(storage, lark, cfgStore, archive);
 
-    const createAndPrompt = vi.fn<SessionLauncher["createAndPrompt"]>();
-    const res = await digest.runDailyDigestCycle({ createAndPrompt }, { dateLabel: "2026-12-26" });
+    const createAndPrompt = vi.fn<CognitiveRuntime["createAndPrompt"]>();
+    const res = await digest.runDailyDigestCycle(makeL2OnlyRuntime(createAndPrompt), {
+      dateLabel: "2026-12-26",
+    });
     expect(res.sessionId).toBeNull();
     expect(res.summary).toContain("personal-error-alert");
     expect(alerts.some((a) => a.includes("个人晚报数据采集失败") && a.includes("im search scope missing"))).toBe(true);

@@ -141,7 +141,6 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
           reason: "需查阅本地代码仓库定位 DoIP 0x78 超时",
         });
       }),
-      classify: vi.fn(async () => ({ value: "deep_research" })),
       sendPhonePush: vi.fn(async () => {}),
       clearPhonePush: vi.fn(async () => {}),
       createAndPrompt: vi.fn(async (params) => {
@@ -255,7 +254,6 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
           ],
         });
       }),
-      classify: vi.fn(async () => ({ value: "ok" })),
       sendPhonePush: vi.fn(async () => {}),
       clearPhonePush: vi.fn(async () => {}),
       createAndPrompt: createSessionSpy,
@@ -318,7 +316,6 @@ describe("CognitiveRuntime L1 stateless & 3-tier routing", () => {
           ],
         }),
       ),
-      classify: vi.fn(async () => ({ value: "ok" })),
       sendPhonePush: vi.fn(async () => {}),
       clearPhonePush: vi.fn(async () => {}),
       createAndPrompt: createSessionSpy,

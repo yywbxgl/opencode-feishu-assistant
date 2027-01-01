@@ -6,12 +6,7 @@ import {
   buildPendingApprovalCard,
   buildResolvedDraftCard,
 } from "../../core/card-templates.js";
-import {
-  wrapLegacyLauncher,
-  wrapUntrustedData,
-  type CognitiveRuntime,
-  type SessionLauncher,
-} from "../../core/cognition.js";
+import { wrapUntrustedData, type CognitiveRuntime } from "../../core/cognition.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { createLogger, type Logger } from "../../core/logger.js";
 import { MemoryFiles } from "../../core/memory-files.js";
@@ -30,8 +25,6 @@ import {
 } from "./filters.js";
 import { buildTriagePrompt } from "./prompt.js";
 
-export type { SessionLauncher } from "../../core/cognition.js";
-
 export const InboxL1DecisionSchema = z.object({
   decision: z.enum(["skip", "quick_reply", "deep_research"]),
   reason: z.string().min(1),
@@ -39,10 +32,6 @@ export const InboxL1DecisionSchema = z.object({
   replyText: z.string().default(""),
   suggestedTasks: z.array(z.string()).default([]),
 });
-
-function toCognitiveRuntime(runtime: CognitiveRuntime | SessionLauncher): CognitiveRuntime {
-  return "hasStatelessGeneration" in runtime ? runtime : wrapLegacyLauncher(runtime);
-}
 
 export interface PollInboxResult {
   ok: boolean;
@@ -718,8 +707,7 @@ export class InboxService {
       const matchedMs = parseTimestampMs(matched.create_time);
       if (matchedMs > 0) return matchedMs;
     }
-    const processedCreateTime =
-      processedMeta?.createTime || this.storage.getProcessedMessageCreateTime(draft.messageId);
+    const processedCreateTime = processedMeta?.createTime ?? "";
     if (processedCreateTime) {
       const processedMs = parseTimestampMs(processedCreateTime);
       if (processedMs > 0) return processedMs;
@@ -957,7 +945,7 @@ export class InboxService {
    * - L2 (OpenCode Session + Mobile Push): Full research agent ONLY for batches requiring codebase/Jira/Gerrit/doc/attachment investigation
    */
   async runPollCycle(
-    runtime: CognitiveRuntime | SessionLauncher,
+    cognition: CognitiveRuntime,
     opts?: { manual?: boolean; nowMs?: number },
   ): Promise<{
     summary: string;
@@ -968,7 +956,6 @@ export class InboxService {
     deferredCount?: number;
     sessionId: string | null;
   }> {
-    const cognition = toCognitiveRuntime(runtime);
 
     // 0-Token cleanup of pending drafts already manually replied in their original chat
     let reconciledDrafts = 0;

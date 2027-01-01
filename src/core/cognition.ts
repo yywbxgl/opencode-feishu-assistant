@@ -15,28 +15,12 @@ export interface SessionLaunchParams {
   };
 }
 
-export interface SessionLauncher {
-  createAndPrompt(params: SessionLaunchParams): Promise<{ sessionId: string }>;
-}
-
 export interface StructuredGenerationParams<T> {
   prompt: string;
   schema: z.ZodType<T>;
   model?: string;
   /** Retry once with explicit validation feedback when JSON parsing or schema check fails */
   repairOnFailure?: boolean;
-}
-
-export interface ClassifyChoice {
-  value: string;
-  description: string;
-}
-
-export interface ClassifyParams {
-  input: string;
-  instructions: string;
-  choices: ClassifyChoice[];
-  model?: string;
 }
 
 export interface PhonePushParams {
@@ -49,20 +33,20 @@ export interface PhonePushParams {
 
 /**
  * Unified 3-tier OpenCode V2 cognitive bridge:
- * - L1 Stateless generation (`generateText` / `generateStructured` / `classify`):
+ * - L1 Stateless generation (`generateText` / `generateStructured`):
  *   Zero sessions created, zero mobile app clutter, reuses OpenCode's configured Copilot/GPT models.
  * - L2 Full Coding/Research Agent (`createAndPrompt`):
  *   Full OpenCode session with local codebase, skills, MCPs, and native Mobile App sync.
  * - Native Phone Push (`sendPhonePush` / `clearPhonePush`):
  *   Direct OpenCode Mobile App notifications that open the exact session on tap.
  */
-export interface CognitiveRuntime extends SessionLauncher {
+export interface CognitiveRuntime {
   hasStatelessGeneration(): boolean;
   generateText(params: { prompt: string; model?: string }): Promise<{ text: string }>;
   generateStructured<T>(params: StructuredGenerationParams<T>): Promise<T>;
-  classify(params: ClassifyParams): Promise<{ value: string; reason?: string }>;
   sendPhonePush(params: PhonePushParams): Promise<void>;
   clearPhonePush(ids: string[]): Promise<void>;
+  createAndPrompt(params: SessionLaunchParams): Promise<{ sessionId: string }>;
 }
 
 /**
@@ -184,29 +168,4 @@ export async function runStructuredGeneration<T>(
     const parsed = extractJsonFromText(second.text);
     return params.schema.parse(parsed);
   }
-}
-
-/**
- * Wrap a legacy `SessionLauncher` (without stateless generation) into a `CognitiveRuntime`.
- */
-export function wrapLegacyLauncher(launcher: SessionLauncher): CognitiveRuntime {
-  return {
-    hasStatelessGeneration: () => false,
-    async generateText() {
-      throw new Error("Stateless generation is not available on legacy SessionLauncher");
-    },
-    async generateStructured() {
-      throw new Error("Stateless structured generation is not available on legacy SessionLauncher");
-    },
-    async classify() {
-      throw new Error("Stateless classification is not available on legacy SessionLauncher");
-    },
-    async sendPhonePush() {
-      // no-op
-    },
-    async clearPhonePush() {
-      // no-op
-    },
-    createAndPrompt: (params) => launcher.createAndPrompt(params),
-  };
 }

@@ -59,7 +59,6 @@ describe("RuntimeCoordinator (cross-location singleton)", () => {
       hasStatelessGeneration: () => true,
       generateText: vi.fn(async () => ({ text: tag })),
       generateStructured: vi.fn(),
-      classify: vi.fn(async () => ({ value: tag })),
       sendPhonePush: vi.fn(async () => {}),
       clearPhonePush: vi.fn(async () => {}),
       createAndPrompt: vi.fn(async () => ({ sessionId: tag })),

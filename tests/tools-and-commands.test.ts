@@ -116,7 +116,6 @@ function createFakeRuntime(homeDir: string, runner: LarkCommandRunner) {
     setCognitiveRuntime: (c) => {
       cog = c;
     },
-    setSessionLauncher: () => {},
     attachLocationContext: () => () => {},
     configureJobsFromConfig,
     applyConfigChanges: async () => {
@@ -669,7 +668,6 @@ describe("OpenCode Tools & Slash Commands Exposure Layer", () => {
       hasStatelessGeneration: () => true,
       generateText: vi.fn(async () => ({ text: "{}" })),
       generateStructured: vi.fn(),
-      classify: vi.fn(async () => ({ value: "ok" })),
       sendPhonePush: vi.fn(async () => {}),
       clearPhonePush: vi.fn(async () => {}),
       createAndPrompt: vi.fn(async () => ({ sessionId: "unused" })),

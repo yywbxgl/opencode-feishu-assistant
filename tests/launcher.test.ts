@@ -141,17 +141,11 @@ describe("createOpenCodeCognitiveRuntime.createAndPrompt session location", () =
 });
 
 describe("createOpenCodeCognitiveRuntime stateless & push primitives", () => {
-  it("handles generateText, generateStructured repair, classify fallback, and phone push gating safely", async () => {
+  it("handles generateText, generateStructured repair, and phone push gating safely", async () => {
     const pushSend = vi.fn(async () => {});
     const pushClear = vi.fn(async () => {});
     let textAttempt = 0;
-    const decisionsFn = vi.fn(async () => {
-      throw new Error("decisions endpoint unavailable");
-    });
-    const textFn = vi.fn(async ({ prompt }: { prompt: string }) => {
-      if (prompt.includes("Allowed choices:")) {
-        return { text: '{"value":"deep_research","reason":"需查代码"}' };
-      }
+    const textFn = vi.fn(async () => {
       textAttempt += 1;
       if (textAttempt === 1) return { text: "not json" };
       return { text: '{"ok":true}' };
@@ -171,7 +165,6 @@ describe("createOpenCodeCognitiveRuntime stateless & push primitives", () => {
       experimental: {
         generate: {
           text: textFn,
-          decisions: decisionsFn,
         },
         push: {
           send: pushSend,
@@ -194,20 +187,7 @@ describe("createOpenCodeCognitiveRuntime stateless & push primitives", () => {
     });
     expect(structured).toEqual({ ok: true });
 
-    // 2. classify falls back cleanly from decisions API failure to structured text
-    const classified = await runtime.classify({
-      input: "查下仓库源码",
-      instructions: "Choose route",
-      model: "github-copilot/gpt-5",
-      choices: [
-        { value: "answer", description: "direct" },
-        { value: "deep_research", description: "code" },
-      ],
-    });
-    expect(classified.value).toBe("deep_research");
-    expect(decisionsFn).toHaveBeenCalledTimes(1);
-
-    // 3. sendPhonePush respects runtime.mobilePush=false; clearPhonePush forwards IDs
+    // 2. sendPhonePush respects runtime.mobilePush=false; clearPhonePush forwards IDs
     await runtime.sendPhonePush({ id: "p1", sessionID: "s1", body: "hi" });
     expect(pushSend).not.toHaveBeenCalled();
     await runtime.clearPhonePush(["p1"]);

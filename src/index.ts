@@ -34,10 +34,9 @@ export type {
 export {
   extractJsonFromText,
   runStructuredGeneration,
-  wrapLegacyLauncher,
   wrapUntrustedData,
 } from "./core/cognition.js";
-export type { CognitiveRuntime, SessionLauncher } from "./core/cognition.js";
+export type { CognitiveRuntime } from "./core/cognition.js";
 export { acquireSharedRuntime } from "./core/coordinator.js";
 export { LarkCliClient, LarkCliError } from "./core/lark-client.js";
 export {
@@ -110,7 +109,6 @@ export {
 export type { AgentPermissionRule } from "./opencode/agents.js";
 export {
   createOpenCodeCognitiveRuntime,
-  createOpenCodeSessionLauncher,
   parseModelRef,
   resolveSessionDirectory,
 } from "./opencode/launcher.js";

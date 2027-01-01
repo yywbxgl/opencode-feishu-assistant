@@ -6,12 +6,7 @@ import {
   buildProjectEveningBriefCard,
   type ProjectEveningUpdate,
 } from "../../core/card-templates.js";
-import {
-  wrapLegacyLauncher,
-  wrapUntrustedData,
-  type CognitiveRuntime,
-  type SessionLauncher,
-} from "../../core/cognition.js";
+import { wrapUntrustedData, type CognitiveRuntime } from "../../core/cognition.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { createLogger, type Logger } from "../../core/logger.js";
 import { MemoryFiles, type PersonalRecapItem } from "../../core/memory-files.js";
@@ -54,10 +49,6 @@ const PersonalRecapItemSchema = z.object({
 const StatelessPersonalRecapSchema = z.object({
   items: z.array(PersonalRecapItemSchema).default([]),
 });
-
-function toCognitiveRuntime(runtime: CognitiveRuntime | SessionLauncher): CognitiveRuntime {
-  return "hasStatelessGeneration" in runtime ? runtime : wrapLegacyLauncher(runtime);
-}
 
 function shortCardHash(card: Record<string, unknown>): string {
   return crypto.createHash("sha256").update(JSON.stringify(card)).digest("hex").slice(0, 10);
@@ -306,10 +297,9 @@ export class DailyDigestService {
   }
 
   async runDailyDigestCycle(
-    runtime: CognitiveRuntime | SessionLauncher,
+    cognition: CognitiveRuntime,
     opts?: { dateLabel?: string },
   ): Promise<{ summary: string; sessionId: string | null }> {
-    const cognition = toCognitiveRuntime(runtime);
     const config = this.configStore.load();
     const digestCfg = config.modules.dailyDigest;
     const window = getTargetDateWindow(opts?.dateLabel, config.timezone);

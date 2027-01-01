@@ -11,8 +11,24 @@ import { hasSelfReplyAfter, isAtAllOnly } from "../src/modules/inbox/filters.js"
 import {
   formatGroupSenderMention,
   InboxService,
-  type SessionLauncher,
 } from "../src/modules/inbox/service.js";
+
+function makeL2OnlyRuntime(
+  createAndPrompt: CognitiveRuntime["createAndPrompt"],
+): CognitiveRuntime {
+  return {
+    hasStatelessGeneration: () => false,
+    generateText: vi.fn(async () => {
+      throw new Error("stateless disabled");
+    }),
+    generateStructured: vi.fn(async () => {
+      throw new Error("stateless disabled");
+    }),
+    sendPhonePush: vi.fn(async () => {}),
+    clearPhonePush: vi.fn(async () => {}),
+    createAndPrompt,
+  };
+}
 
 describe("Inbox module (poll, @all zero-token push, triage dispatch & card approval)", () => {
   const tempDirs: string[] = [];
@@ -152,7 +168,7 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
     const inbox = new InboxService(storage, lark, cfgStore);
 
-    const createAndPrompt = vi.fn<SessionLauncher["createAndPrompt"]>(async (p) => {
+    const createAndPrompt = vi.fn<CognitiveRuntime["createAndPrompt"]>(async (p) => {
       const prompt = p.promptBuilder("ses_triage_1");
       expect(prompt).toContain("om_direct");
       expect(prompt).toContain("Gerrit PR #1234");
@@ -160,7 +176,7 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
       return { sessionId: "ses_triage_1" };
     });
 
-    const cycle = await inbox.runPollCycle({ createAndPrompt });
+    const cycle = await inbox.runPollCycle(makeL2OnlyRuntime(createAndPrompt));
     expect(cycle.atAllPushed).toBe(1);
     expect(cycle.sessionId).toBe("ses_triage_1");
     expect(createAndPrompt).toHaveBeenCalledTimes(1);
@@ -522,6 +538,7 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     });
     const res = await inbox.runPollCycle({
       hasStatelessGeneration: () => true,
+      generateText: vi.fn(async () => ({ text: "{}" })),
       generateStructured,
       createAndPrompt,
       sendPhonePush: vi.fn(async () => {}),
@@ -594,7 +611,7 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     const lark = new LarkCliClient({ cliPath: "/bin/echo" }, { runner });
     const inbox = new InboxService(storage, lark, cfgStore);
 
-    const generateStructured = vi.fn(async ({ schema }: { schema: { parse: (v: unknown) => unknown } }) =>
+    const generateStructured: CognitiveRuntime["generateStructured"] = vi.fn(async ({ schema }) =>
       schema.parse({
         decision: "quick_reply",
         reason: "合并回复 Bob 的连发消息",
@@ -602,11 +619,10 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
         replyText: "在的，明天下午三点方便，到时候直接聊。",
       }),
     );
-    const runtime = {
+    const runtime: CognitiveRuntime = {
       hasStatelessGeneration: () => true,
       generateText: vi.fn(async () => ({ text: "{}" })),
       generateStructured,
-      classify: vi.fn(async () => ({ value: "quick_reply" })),
       createAndPrompt: vi.fn(async () => ({ sessionId: "unused" })),
       sendPhonePush: vi.fn(async () => {}),
       clearPhonePush: vi.fn(async () => {}),
@@ -883,20 +899,20 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     expect(storage.getDraft(extDraft.draftId)?.status).toBe("pending");
 
     // 2. Two-phase cursor: if L2 createAndPrompt fails, message stays unprocessed for next poll retry
-    const failingLauncher: SessionLauncher = {
-      createAndPrompt: vi.fn(async () => {
+    const failingRuntime = makeL2OnlyRuntime(
+      vi.fn(async () => {
         throw new Error("OpenCode server temporarily busy");
       }),
-    };
-    await expect(inbox.runPollCycle(failingLauncher, { manual: true })).rejects.toThrow(
+    );
+    await expect(inbox.runPollCycle(failingRuntime, { manual: true })).rejects.toThrow(
       /temporarily busy/,
     );
     expect(storage.isMessageProcessed("om_retry_1")).toBe(false);
 
-    const succeedingLauncher: SessionLauncher = {
-      createAndPrompt: vi.fn(async () => ({ sessionId: "ses_recovered_1" })),
-    };
-    const recovered = await inbox.runPollCycle(succeedingLauncher, { manual: true });
+    const succeedingRuntime = makeL2OnlyRuntime(
+      vi.fn(async () => ({ sessionId: "ses_recovered_1" })),
+    );
+    const recovered = await inbox.runPollCycle(succeedingRuntime, { manual: true });
     expect(recovered.sessionId).toBe("ses_recovered_1");
     expect(storage.isMessageProcessed("om_retry_1")).toBe(true);
 
@@ -1125,7 +1141,9 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     const inbox = new InboxService(storage, lark, cfgStore);
 
     // 1. With flagTrigger=false, +flag-list must NEVER be called
-    const idleRes = await inbox.runPollCycle({ createAndPrompt: vi.fn(async () => ({ sessionId: "unused" })) });
+    const idleRes = await inbox.runPollCycle(
+      makeL2OnlyRuntime(vi.fn(async () => ({ sessionId: "unused" }))),
+    );
     expect(idleRes.sessionId).toBeNull();
     expect(calls.some((a) => a.includes("+flag-list"))).toBe(false);
 
@@ -1133,8 +1151,8 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     cfgStore.update((cfg) => {
       cfg.modules.inbox.flagTrigger = true;
     });
-    const baseLaunch = vi.fn<SessionLauncher["createAndPrompt"]>(async () => ({ sessionId: "should_not_run" }));
-    const baseRes = await inbox.runPollCycle({ createAndPrompt: baseLaunch });
+    const baseLaunch = vi.fn<CognitiveRuntime["createAndPrompt"]>(async () => ({ sessionId: "should_not_run" }));
+    const baseRes = await inbox.runPollCycle(makeL2OnlyRuntime(baseLaunch));
     expect(baseRes.sessionId).toBeNull();
     expect(baseLaunch).not.toHaveBeenCalled();
     expect(storage.getKv("flag_poll_page_token")).toBe("tok_base_1");
@@ -1153,22 +1171,22 @@ describe("Inbox module (poll, @all zero-token push, triage dispatch & card appro
     flagMode = "new_flags";
 
     // 3a. Failure atomicity: if L2 dispatch fails, do NOT cancel flag and do NOT advance flag token
-    const failLaunch = vi.fn<SessionLauncher["createAndPrompt"]>(async () => {
+    const failLaunch = vi.fn<CognitiveRuntime["createAndPrompt"]>(async () => {
       throw new Error("temporary failure");
     });
-    await expect(inbox.runPollCycle({ createAndPrompt: failLaunch })).rejects.toThrow(/temporary failure/);
+    await expect(inbox.runPollCycle(makeL2OnlyRuntime(failLaunch))).rejects.toThrow(/temporary failure/);
     expect(storage.getKv("flag_poll_page_token")).toBe("tok_base_1");
     expect(calls.some((a) => a.includes("+flag-cancel"))).toBe(false);
 
     // 3b. Next poll succeeds: dispatches L2 with [飞书标记] title, auto-cancels flag, and advances token
     let capturedPrompt = "";
     let capturedTitle = "";
-    const okLaunch = vi.fn<SessionLauncher["createAndPrompt"]>(async (p) => {
+    const okLaunch = vi.fn<CognitiveRuntime["createAndPrompt"]>(async (p) => {
       capturedTitle = p.title;
       capturedPrompt = p.promptBuilder("ses_flagged_1");
       return { sessionId: "ses_flagged_1" };
     });
-    const okRes = await inbox.runPollCycle({ createAndPrompt: okLaunch });
+    const okRes = await inbox.runPollCycle(makeL2OnlyRuntime(okLaunch));
     expect(okRes.sessionId).toBe("ses_flagged_1");
     expect(capturedTitle).toContain("[飞书标记]");
     expect(capturedPrompt).toContain('"trigger_reason": "flagged"');

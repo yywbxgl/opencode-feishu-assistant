@@ -5,12 +5,7 @@ import {
   buildResolvedStyleProposalCard,
   buildStyleProposalCard,
 } from "../../core/card-templates.js";
-import {
-  wrapLegacyLauncher,
-  wrapUntrustedData,
-  type CognitiveRuntime,
-  type SessionLauncher,
-} from "../../core/cognition.js";
+import { wrapUntrustedData, type CognitiveRuntime } from "../../core/cognition.js";
 import type { LarkCliClient } from "../../core/lark-client.js";
 import { createLogger, type Logger } from "../../core/logger.js";
 import { MemoryFiles } from "../../core/memory-files.js";
@@ -46,10 +41,6 @@ const StatelessStyleReviewOutputSchema = z.object({
   summary: z.string().default(""),
   changes: z.array(StyleChangeSchema).max(6).default([]),
 });
-
-function toCognitiveRuntime(runtime: CognitiveRuntime | SessionLauncher): CognitiveRuntime {
-  return "hasStatelessGeneration" in runtime ? runtime : wrapLegacyLauncher(runtime);
-}
 
 export type StyleChangeItem = z.infer<typeof StyleChangeSchema>;
 
@@ -628,13 +619,12 @@ export class StyleReviewService {
   }
 
   async runStyleReviewCycle(
-    runtime: CognitiveRuntime | SessionLauncher,
+    cognition: CognitiveRuntime,
     opts?: { minEffectiveMessages?: number },
   ): Promise<{
     summary: string;
     sessionId: string | null;
   }> {
-    const cognition = toCognitiveRuntime(runtime);
     const config = this.configStore.load();
     const srCfg = config.modules.styleReview;
     const minEffectiveMessages = opts?.minEffectiveMessages ?? DEFAULT_MIN_EFFECTIVE_MESSAGES;

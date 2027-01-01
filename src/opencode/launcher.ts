@@ -1,15 +1,12 @@
 import os from "node:os";
 import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
-import { z } from "zod";
 import type { AssistantConfig } from "../config/schema.js";
 import {
   runStructuredGeneration,
-  type ClassifyParams,
   type CognitiveRuntime,
   type PhonePushParams,
   type SessionLaunchParams,
-  type SessionLauncher,
   type StructuredGenerationParams,
 } from "../core/cognition.js";
 import type { BackgroundSessionMonitor } from "./session-monitor.js";
@@ -69,7 +66,6 @@ export function resolveSessionDirectory(
 /**
  * Create the unified OpenCode V2 `CognitiveRuntime`:
  * - L1 stateless text/structured generation via `ctx.experimental.generate.text`
- * - L1 fast classification via `ctx.experimental.generate.decisions` (fallback to structured text)
  * - L2 full Coding/Research sessions via `ctx.session.create` + `ctx.session.prompt`
  * - Native OpenCode Mobile App push notifications via `ctx.experimental.push`
  */
@@ -138,62 +134,6 @@ export function createOpenCodeCognitiveRuntime(
       return runStructuredGeneration(generateTextFn, params);
     },
 
-    async classify(params: ClassifyParams): Promise<{ value: string; reason?: string }> {
-      const decisionsApi = ctx.experimental?.generate?.decisions;
-      const model = parseModelRef(params.model);
-      if (decisionsApi && model) {
-        try {
-          const result = await decisionsApi({
-            model,
-            input: [{ type: "text", text: params.input }],
-            questions: [
-              {
-                type: "choice",
-                name: "route",
-                instructions: params.instructions,
-                choices: params.choices.map((c) => ({
-                  value: c.value,
-                  description: c.description,
-                })),
-              },
-            ],
-          });
-          const first = result?.answers?.[0] as Record<string, unknown> | undefined;
-          const answerVal = first?.value ?? first?.choice ?? first?.answer;
-          if (typeof answerVal === "string" && params.choices.some((c) => c.value === answerVal)) {
-            return { value: answerVal };
-          }
-        } catch {
-          // Fall back cleanly to structured text classification
-        }
-      }
-
-      const allowedValues = params.choices.map((c) => c.value);
-      const schema = z.object({
-        value: z.string().refine((v) => allowedValues.includes(v), {
-          message: `value must be one of: ${allowedValues.join(", ")}`,
-        }),
-        reason: z.string().optional(),
-      });
-      const prompt = [
-        params.instructions,
-        "",
-        "Allowed choices:",
-        ...params.choices.map((c) => `- "${c.value}": ${c.description}`),
-        "",
-        "Input:",
-        params.input,
-        "",
-        'Return JSON: { "value": "<one of allowed choices>", "reason": "<brief Chinese reason>" }',
-      ].join("\n");
-
-      return runStructuredGeneration(generateTextFn, {
-        prompt,
-        schema,
-        model: params.model,
-      });
-    },
-
     sendPhonePush,
     clearPhonePush,
 
@@ -241,14 +181,4 @@ export function createOpenCodeCognitiveRuntime(
       }
     },
   };
-}
-
-/**
- * Backward-compatible alias that returns the same OpenCode V2 runtime as a `SessionLauncher`.
- */
-export function createOpenCodeSessionLauncher(
-  ctx: Plugin.Context,
-  monitor?: BackgroundSessionMonitor,
-): SessionLauncher {
-  return createOpenCodeCognitiveRuntime(ctx, { monitor });
 }

@@ -61,9 +61,6 @@ export function formatManualJobReply(
     if (/no incremental changes/i.test(out)) {
       return "风格复盘完成：近期回复与现有风格基本一致，暂无增量建议。";
     }
-    if (/^dispatched style review\b/i.test(out)) {
-      return "风格复盘已转交后台分析，如有改进建议将推送确认卡片。";
-    }
     return `风格复盘完成：${out}`;
   }
 
@@ -80,9 +77,6 @@ export function formatManualJobReply(
     if (/^no new project or personal activity\b/i.test(out)) {
       if (hasNotices) return null;
       return "每日晚报：该日期暂无新增项目群讨论或个人工作记录。";
-    }
-    if (/^dispatched digest\b/i.test(out)) {
-      return "每日晚报已转交后台生成，完成后将自动推送卡片。";
     }
     return `每日晚报完成：${out}`;
   }

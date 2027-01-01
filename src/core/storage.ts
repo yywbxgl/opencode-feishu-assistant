@@ -498,10 +498,6 @@ export class AssistantStorage {
     return row !== undefined;
   }
 
-  getProcessedMessageCreateTime(messageId: string): string | null {
-    return this.getProcessedMessageMeta(messageId)?.createTime ?? null;
-  }
-
   getProcessedMessageMeta(
     messageId: string,
   ): { createTime: string; seenAt: string; status: string } | null {

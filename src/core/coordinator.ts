@@ -11,11 +11,7 @@ import { StyleReviewService } from "../modules/style-review/service.js";
 import { BackgroundSessionMonitor } from "../opencode/session-monitor.js";
 import { BotMessageRouter } from "./bot-router.js";
 import { CardActionRouter } from "./card-router.js";
-import {
-  wrapLegacyLauncher,
-  type CognitiveRuntime,
-  type SessionLauncher,
-} from "./cognition.js";
+import type { CognitiveRuntime } from "./cognition.js";
 import { LarkCliClient } from "./lark-client.js";
 import { createLogger, type Logger } from "./logger.js";
 import { MemoryFiles } from "./memory-files.js";
@@ -86,7 +82,6 @@ export interface AssistantRuntime {
   getConfig(): AssistantConfig;
   getCognitiveRuntime(): CognitiveRuntime | null;
   setCognitiveRuntime(runtime: CognitiveRuntime): void;
-  setSessionLauncher(launcher: SessionLauncher): void;
   attachLocationContext(ctx: Plugin.Context, cognition: CognitiveRuntime): () => void;
   configureJobsFromConfig(): void;
   applyConfigChanges(): Promise<void>;
@@ -359,13 +354,6 @@ class AssistantRuntimeImpl implements AssistantRuntime {
 
   setCognitiveRuntime(runtime: CognitiveRuntime): void {
     this.cognitiveRuntime = runtime;
-  }
-
-  setSessionLauncher(launcher: SessionLauncher): void {
-    this.cognitiveRuntime =
-      "hasStatelessGeneration" in launcher
-        ? (launcher as CognitiveRuntime)
-        : wrapLegacyLauncher(launcher);
   }
 
   attachLocationContext(ctx: Plugin.Context, cognition: CognitiveRuntime): () => void {
