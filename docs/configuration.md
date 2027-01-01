@@ -15,7 +15,8 @@ All personal data stays outside the plugin package in:
 ```text
 ~/.config/opencode-feishu-assistant/   # Overridable via FEISHU_ASSISTANT_HOME
 ├── config.json        # Plugin settings, module switches, schedules, archive rules & local codebases
-├── STYLE.md           # Personal reply tone, rules, glossary & contact preferences (human-editable)
+├── STYLE.md           # Personal reply tone, rules & contact preferences (human-editable)
+├── KNOWLEDGE.md       # Human-maintained project knowledge (read-only to the assistant, never auto-overwritten)
 ├── daily/
 │   └── YYYY-MM.md     # Monthly personal daily work recaps (newest-first)
 ├── projects/

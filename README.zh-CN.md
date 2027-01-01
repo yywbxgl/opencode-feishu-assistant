@@ -58,7 +58,7 @@
   在手机飞书直接给机器人发快捷指令（`帮助` / `状态` / `草稿` / `巡检` / `晚报` / `风格` / `冒烟`）即可随时查看状态或手动触发任务；自由问答与深度调研统一留在 OpenCode 会话内完成。入口严格 fail-closed，仅响应本人单聊。
 
 - 📝 **本地 Markdown 个人记忆（零 Wiki 配置，全平台开箱即用）**
-  个人回复风格（`STYLE.md`）、按月归档的个人每日工作回顾（`daily/YYYY-MM.md`）与项目活文档（`projects/*.md`）全部以可读可编辑的本地 Markdown 落盘，无需配置任何飞书 Wiki 链接，并与 SQLite FTS5 及飞书交互卡片自动同步；纯 TypeScript 实现，macOS / Linux / Windows 免编译一行命令安装。
+  个人回复风格（`STYLE.md`）、人工只读项目知识库（`KNOWLEDGE.md`）、按月归档的个人每日工作回顾（`daily/YYYY-MM.md`）与项目活文档（`projects/*.md`）全部以可读可编辑的本地 Markdown 落盘，无需配置任何飞书 Wiki 链接，并与 SQLite FTS5 及飞书交互卡片自动同步；纯 TypeScript 实现，macOS / Linux / Windows 免编译一行命令安装。
 
 ---
 

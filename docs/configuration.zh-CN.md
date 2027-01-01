@@ -15,7 +15,8 @@
 ```text
 ~/.config/opencode-feishu-assistant/   # 可通过环境变量 FEISHU_ASSISTANT_HOME 自定义
 ├── config.json        # 插件配置（模块开关、定时周期、归档规则、本地代码库）
-├── STYLE.md           # 个人回复风格、规则、术语表与联系人偏好（可直接手改）
+├── STYLE.md           # 个人回复风格、过滤规则与联系人偏好（可直接手改）
+├── KNOWLEDGE.md       # 人工维护的项目知识库（程序只读、永不自动覆盖，与自动活文档按时间与证据裁决）
 ├── daily/
 │   └── YYYY-MM.md     # 按月倒序归档的个人每日工作回顾
 ├── projects/

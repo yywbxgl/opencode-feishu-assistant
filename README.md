@@ -58,7 +58,7 @@ A self-evolving personal Feishu / Lark assistant built on OpenCode. It watches u
   Send quick commands (`help`, `status`, `drafts`, `triage`, `digest`, `style`, `smoke`) directly to your Feishu Bot from your phone to inspect status or trigger jobs on demand (0 LLM tokens), while keeping open-ended Q&A and deep research inside OpenCode. Strictly fail-closed to your own `open_id` in P2P DMs.
 
 - 📝 **Markdown-First Local Memory**
-  Human-editable `STYLE.md`, `daily/YYYY-MM.md`, and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — zero external Wiki setup required, cross-platform pure TypeScript with zero native build tools.
+  Human-editable `STYLE.md`, read-only manual `KNOWLEDGE.md`, `daily/YYYY-MM.md`, and `projects/*.md` live right inside `~/.config/opencode-feishu-assistant/`, synced cleanly with SQLite FTS5 and Feishu interactive cards — zero external Wiki setup required, cross-platform pure TypeScript with zero native build tools.
 
 ---
 
